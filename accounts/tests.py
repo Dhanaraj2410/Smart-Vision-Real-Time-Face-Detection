@@ -79,7 +79,7 @@ class AccountViewTests(TestCase):
             reverse("accounts:register"),
             {
                 "username": "vision-user",
-                "email": "vision@example.com",
+                "email": "VISION@EXAMPLE.COM",
                 "password1": "SecurePass!2345",
                 "password2": "SecurePass!2345",
             },
@@ -87,8 +87,33 @@ class AccountViewTests(TestCase):
 
         self.assertRedirects(response, reverse("dashboard:home"))
         user = User.objects.get(username="vision-user")
+        self.assertEqual(user.email, "vision@example.com")
         self.assertTrue(user.profile)
         self.assertEqual(int(self.client.session["_auth_user_id"]), user.pk)
+
+    def test_profile_requires_a_recovery_email_and_normalizes_it(self):
+        user = User.objects.create_user(
+            username="profile-user",
+            email="before@example.com",
+            password="SecurePass!2345",
+        )
+        self.client.force_login(user)
+
+        missing_email = self.client.post(
+            reverse("accounts:profile"),
+            {"username": "profile-user", "email": ""},
+        )
+        self.assertEqual(missing_email.status_code, 200)
+        self.assertContains(missing_email, "This field is required")
+
+        response = self.client.post(
+            reverse("accounts:profile"),
+            {"username": "profile-user", "email": "AFTER@EXAMPLE.COM"},
+        )
+
+        self.assertRedirects(response, reverse("accounts:profile"))
+        user.refresh_from_db()
+        self.assertEqual(user.email, "after@example.com")
 
     def test_registration_rejects_case_insensitive_duplicate_email(self):
         User.objects.create_user(
