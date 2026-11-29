@@ -25,11 +25,13 @@ A computer-vision application with both a standalone Python/OpenCV desktop mode 
 ### Web application
 
 - Django authentication: registration, login/logout, profile editing, password change and reset
+- Login throttling blocks repeated failures for 15 minutes after five attempts per username/IP; a successful login clears the failure count
 - Browser webcam permission through `getUserMedia()` and server-side video processing with `aiortc`
 - Live face, eye and smile-pattern detection with temporary tracking IDs and FPS statistics
 - Eye/smile detection toggles, pause/resume, privacy blur, screenshot and recording controls
-- Per-user session history, charts, aggregate analytics, and CSV export
-- Private, owner-checked screenshot and recording views with upload validation and deletion
+- Owner-scoped session history with status/date filters, metric sorting, pagination, range summaries, and filtered CSV export
+- Private, owner-checked screenshot and recording views with upload validation, deletion, and no-store/nosniff response headers
+- User-selected media retention (manual, 30, 90, or 365 days); session analytics are retained
 - MySQL-backed production configuration using environment variables; SQLite is available only as a local development/test fallback
 - Django admin, health endpoint, upload/session limits and WebRTC session capacity limits
 
@@ -208,6 +210,34 @@ Important values in `.env.example`:
 | `WEBRTC_MAX_SESSIONS*` | Global and per-user live-stream limits |
 | `MAX_UPLOAD_SIZE` | Maximum recording upload size in bytes |
 
+## Session history and media retention
+
+The session history page supports status and date-range filters, sorting by
+start time, face detections or FPS, and paginated results. Its summary and CSV
+export use the selected filters and include only the signed-in user's sessions.
+
+Automatic media cleanup is **off by default**. Users can choose a retention
+period in their profile; the default is manual deletion. Configured retention
+applies only to screenshots and recordings, preserves session analytics, and
+skips media attached to active sessions.
+
+Preview eligible deletions first:
+
+```powershell
+python manage.py cleanup_expired_media
+```
+
+Only run cleanup after reviewing the counts. To delete expired media, explicitly
+add `--execute`; use `--user-id <id>` to limit an operation to one account:
+
+```powershell
+python manage.py cleanup_expired_media --user-id 12 --execute
+```
+
+The command never deletes session records or analytics. If scheduling it, run
+the dry run during setup and schedule `--execute` only after confirming the
+configured retention policy and backup requirements.
+
 ## Tests and checks
 
 Run the Django tests (including a synthetic end-to-end aiortc video exchange),
@@ -379,7 +409,7 @@ empty commits or rewrite existing history to inflate the commit count.
 
 1. Replace Haar Cascades with a modern detector and benchmark accuracy/performance.
 2. Add a private cloud object-storage backend with lifecycle policies for media.
-3. Add optional email verification and configurable login rate limiting.
+3. Add optional email verification and account-recovery audit notifications.
 4. Add browser-based accessibility improvements and localized UI strings.
 5. Add a dedicated SFU/media service for deployments requiring many concurrent streams.
 
