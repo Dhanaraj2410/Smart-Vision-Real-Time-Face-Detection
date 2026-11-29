@@ -225,6 +225,14 @@ def export_session_csv(request, session_id):
     return response
 
 
+def private_media_response(file_object, content_type):
+    response = FileResponse(file_object, content_type=content_type)
+    response["Cache-Control"] = "private, no-store, max-age=0"
+    response["X-Content-Type-Options"] = "nosniff"
+    response["Cross-Origin-Resource-Policy"] = "same-origin"
+    return response
+
+
 @login_required
 @require_POST
 def delete_session(request, session_id):
@@ -494,7 +502,7 @@ def screenshot_file(request, pk):
         pk=pk,
         user=request.user,
     )
-    return FileResponse(
+    return private_media_response(
         screenshot.image.open("rb"),
         content_type=(
             mimetypes.guess_type(screenshot.image.name)[0] or "application/octet-stream"
@@ -509,13 +517,14 @@ def recording_file(request, pk):
         pk=pk,
         user=request.user,
     )
-    response = FileResponse(
+    response = private_media_response(
         recording.video.open("rb"),
-        as_attachment=False,
-        filename=Path(recording.video.name).name,
         content_type=(
             mimetypes.guess_type(recording.video.name)[0] or "application/octet-stream"
         ),
+    )
+    response["Content-Disposition"] = (
+        f'inline; filename="{Path(recording.video.name).name}"'
     )
     return response
 

@@ -378,6 +378,15 @@ class ScreenshotUploadTests(TestCase):
             reverse("detection:screenshot_file", args=(screenshot.pk,))
         )
         self.assertEqual(file_response.status_code, 200)
+        self.assertEqual(
+            file_response["Cache-Control"],
+            "private, no-store, max-age=0",
+        )
+        self.assertEqual(file_response["X-Content-Type-Options"], "nosniff")
+        self.assertEqual(
+            file_response["Cross-Origin-Resource-Policy"],
+            "same-origin",
+        )
         file_response.close()
 
         other = User.objects.create_user(
@@ -396,6 +405,33 @@ class ScreenshotUploadTests(TestCase):
         file_name = screenshot.image.name
         self.session.delete()
         self.assertFalse(file_storage.exists(file_name))
+
+    def test_recordings_are_served_with_private_security_headers(self):
+        recording = SavedRecording.objects.create(
+            user=self.user,
+            session=self.session,
+            video=SimpleUploadedFile(
+                "capture.webm",
+                b"\x1a\x45\xdf\xa3test-video",
+            ),
+            duration_seconds=2,
+        )
+
+        response = self.client.get(
+            reverse("detection:recording_file", args=(recording.pk,))
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response["Cache-Control"],
+            "private, no-store, max-age=0",
+        )
+        self.assertEqual(response["X-Content-Type-Options"], "nosniff")
+        self.assertEqual(
+            response["Cross-Origin-Resource-Policy"],
+            "same-origin",
+        )
+        response.close()
 
     def test_invalid_recording_bytes_are_rejected(self):
         from .forms import RecordingUploadForm
