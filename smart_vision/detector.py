@@ -1,0 +1,61 @@
+import cv2
+from . import config
+
+
+class VisionDetector:
+    """Detect faces and optional eye and smile patterns in webcam frames."""
+
+    def __init__(self):
+        self.face = cv2.CascadeClassifier(config.FACE_CASCADE)
+        self.eye = cv2.CascadeClassifier(config.EYE_CASCADE)
+        self.smile = cv2.CascadeClassifier(config.SMILE_CASCADE)
+
+        if self.face.empty() or self.eye.empty() or self.smile.empty():
+            raise RuntimeError(
+                "Could not load one or more Haar Cascade files. "
+                "Reinstall opencv-python or check your OpenCV installation."
+            )
+
+    def analyze(self, frame, detect_eyes=True, detect_smiles=True):
+        """Return face boxes and feature boxes relative to each face."""
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        gray = cv2.equalizeHist(gray)
+
+        faces = self.face.detectMultiScale(
+            gray,
+            scaleFactor=config.FACE_SCALE_FACTOR,
+            minNeighbors=config.FACE_MIN_NEIGHBORS,
+            minSize=config.MIN_FACE_SIZE,
+        )
+
+        results = []
+        for (x, y, w, h) in faces:
+            face_gray = gray[y:y + h, x:x + w]
+            eyes = []
+            smiles = []
+
+            if detect_eyes:
+                eyes = self.eye.detectMultiScale(
+                    face_gray,
+                    scaleFactor=config.EYE_SCALE_FACTOR,
+                    minNeighbors=config.EYE_MIN_NEIGHBORS,
+                    minSize=config.EYE_MIN_SIZE,
+                )
+
+            if detect_smiles:
+                # Search mostly in the lower part of the face to reduce false positives.
+                lower_face = face_gray[int(h * 0.45):h, :]
+                if lower_face.size:
+                    smiles = self.smile.detectMultiScale(
+                        lower_face,
+                        scaleFactor=config.SMILE_SCALE_FACTOR,
+                        minNeighbors=config.SMILE_MIN_NEIGHBORS,
+                        minSize=config.SMILE_MIN_SIZE,
+                    )
+
+            results.append({
+                "box": (int(x), int(y), int(w), int(h)),
+                "eyes": list(eyes),
+                "smiles": list(smiles),
+            })
+        return results
