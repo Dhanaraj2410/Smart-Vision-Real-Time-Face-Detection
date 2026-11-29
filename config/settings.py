@@ -49,6 +49,8 @@ INSTALLED_APPS = [
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
+    "detection.middleware.VisitorIdentityMiddleware",
+    "detection.middleware.DatabaseErrorHandlerMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
@@ -151,27 +153,15 @@ MEDIA_URL = "media/"
 MEDIA_ROOT = BASE_DIR / "media"
 MAX_UPLOAD_SIZE = int(os.getenv("MAX_UPLOAD_SIZE", str(50 * 1024 * 1024)))
 
-LOGIN_URL = "accounts:login"
-LOGIN_REDIRECT_URL = "dashboard:home"
-LOGOUT_REDIRECT_URL = "dashboard:home"
-
-if DEBUG:
-    EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
-else:
-    EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
-    EMAIL_HOST = os.getenv("EMAIL_HOST", "")
-    EMAIL_PORT = int(os.getenv("EMAIL_PORT", "587"))
-    EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", "")
-    EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD", "")
-    EMAIL_USE_TLS = env_bool("EMAIL_USE_TLS", True)
-    DEFAULT_FROM_EMAIL = os.getenv(
-        "DEFAULT_FROM_EMAIL", "Smart Vision <noreply@example.com>"
-    )
-
 SESSION_COOKIE_HTTPONLY = True
 CSRF_COOKIE_HTTPONLY = False
 SESSION_COOKIE_SECURE = not DEBUG
 CSRF_COOKIE_SECURE = not DEBUG
+VISITOR_COOKIE_NAME = "smart_vision_visitor"
+VISITOR_COOKIE_AGE = int(os.getenv("VISITOR_COOKIE_AGE", str(30 * 24 * 60 * 60)))
+VISITOR_COOKIE_SECURE = not DEBUG
+if VISITOR_COOKIE_AGE < 1:
+    raise RuntimeError("VISITOR_COOKIE_AGE must be a positive number of seconds.")
 SECURE_SSL_REDIRECT = env_bool("SECURE_SSL_REDIRECT", not DEBUG)
 SECURE_HSTS_SECONDS = int(
     os.getenv("SECURE_HSTS_SECONDS", "0" if DEBUG else "31536000")
@@ -196,12 +186,15 @@ WEBRTC_TURN_SERVER = os.getenv("WEBRTC_TURN_SERVER", "")
 WEBRTC_TURN_SECRET = os.getenv("WEBRTC_TURN_SECRET", "")
 WEBRTC_TURN_TTL = int(os.getenv("WEBRTC_TURN_TTL", "3600"))
 WEBRTC_MAX_SESSIONS = int(os.getenv("WEBRTC_MAX_SESSIONS", "8"))
-WEBRTC_MAX_SESSIONS_PER_USER = int(
-    os.getenv("WEBRTC_MAX_SESSIONS_PER_USER", "2")
+WEBRTC_MAX_SESSIONS_PER_VISITOR = int(
+    os.getenv(
+        "WEBRTC_MAX_SESSIONS_PER_VISITOR",
+        os.getenv("WEBRTC_MAX_SESSIONS_PER_USER", "2"),
+    )
 )
 if min(
     WEBRTC_TURN_TTL,
     WEBRTC_MAX_SESSIONS,
-    WEBRTC_MAX_SESSIONS_PER_USER,
+    WEBRTC_MAX_SESSIONS_PER_VISITOR,
 ) < 1:
     raise RuntimeError("WebRTC session limits and TURN TTL must be positive.")

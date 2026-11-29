@@ -6,6 +6,7 @@ app_name = "detection"
 
 urlpatterns = [
     path("live/", views.live, name="live"),
+    path("gallery/", views.gallery, name="gallery"),
     path("sessions/", views.history, name="history"),
     path(
         "sessions/export.csv",

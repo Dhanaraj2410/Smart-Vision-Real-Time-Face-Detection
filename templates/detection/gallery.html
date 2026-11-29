@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}Saved media · Smart Vision{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-end gap-3 mb-4">
+  <div>
+    <p class="section-eyebrow mb-1">Your browser's saved media</p>
+    <h1 class="h2 mb-1">Gallery</h1>
+    <p class="text-secondary mb-0">Only screenshots and recordings you chose to save appear here.</p>
+  </div>
+  <a class="btn btn-outline-primary" href="{% url 'detection:history' %}">View session history</a>
+</div>
+<section class="card border-0 shadow-sm mb-4">
+  <div class="card-body">
+    <h2 class="h5">Media retention</h2>
+    <p class="text-secondary">Choose whether saved files expire automatically. Session analytics are not affected.</p>
+    <form method="post" class="row g-2 align-items-end">
+      {% csrf_token %}
+      <div class="col-md-6">
+        <label class="form-label" for="{{ retention_form.media_retention_days.id_for_label }}">Delete saved files after</label>
+        {{ retention_form.media_retention_days }}
+        {% for error in retention_form.media_retention_days.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}
+      </div>
+      <div class="col-auto"><button class="btn btn-outline-primary" type="submit">Save preference</button></div>
+    </form>
+  </div>
+</section>
+<section class="mb-5" aria-labelledby="gallery-screenshots">
+  <h2 class="h4 mb-3" id="gallery-screenshots">Screenshots</h2>
+  <div class="row g-3">
+    {% for screenshot in screenshots %}
+      <div class="col-6 col-md-4 col-xl-3">
+        <article class="card h-100">
+          <a href="{% url 'detection:screenshot_file' screenshot.pk %}" target="_blank" rel="noopener">
+            <img class="gallery-image card-img-top" src="{% url 'detection:screenshot_file' screenshot.pk %}" alt="Saved detection screenshot">
+          </a>
+          <div class="card-body">
+            <p class="small text-secondary">{{ screenshot.created_at|date:"M j, Y H:i" }}</p>
+            <div class="d-flex justify-content-between align-items-center">
+              <a href="{% url 'detection:screenshot_file' screenshot.pk %}" download>Download</a>
+              <form method="post" action="{% url 'detection:delete_screenshot' screenshot.pk %}">
+                {% csrf_token %}<button class="btn btn-link btn-sm text-danger p-0" type="submit">Delete</button>
+              </form>
+            </div>
+          </div>
+        </article>
+      </div>
+    {% empty %}
+      <div class="col"><p class="text-secondary">No screenshots saved in this browser yet.</p></div>
+    {% endfor %}
+  </div>
+</section>
+<section aria-labelledby="gallery-recordings">
+  <h2 class="h4 mb-3" id="gallery-recordings">Recordings</h2>
+  <div class="row g-3">
+    {% for recording in recordings %}
+      <div class="col-lg-6">
+        <article class="card h-100">
+          <div class="card-body">
+            <video class="w-100 gallery-video" controls preload="metadata" src="{% url 'detection:recording_file' recording.pk %}"></video>
+            <div class="d-flex justify-content-between align-items-center mt-3">
+              <span class="small text-secondary">{{ recording.created_at|date:"M j, Y H:i" }} · {{ recording.duration_seconds }} sec</span>
+              <div class="d-flex gap-3">
+                <a href="{% url 'detection:recording_file' recording.pk %}" download>Download</a>
+                <form method="post" action="{% url 'detection:delete_recording' recording.pk %}">
+                  {% csrf_token %}<button class="btn btn-link btn-sm text-danger p-0" type="submit">Delete</button>
+                </form>
+              </div>
+            </div>
+          </div>
+        </article>
+      </div>
+    {% empty %}
+      <div class="col"><p class="text-secondary">No recordings saved in this browser yet.</p></div>
+    {% endfor %}
+  </div>
+</section>
+{% endblock %}

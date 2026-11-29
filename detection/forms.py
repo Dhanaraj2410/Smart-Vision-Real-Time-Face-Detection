@@ -1,7 +1,7 @@
 from django import forms
 from django.conf import settings
 
-from .models import DetectionSession
+from .models import DetectionSession, VisitorIdentity
 from .validators import validate_recording
 
 
@@ -38,6 +38,17 @@ class SessionHistoryFilterForm(forms.Form):
         if start_date and end_date and start_date > end_date:
             self.add_error("end_date", "End date must not be before start date.")
         return cleaned_data
+
+
+class VisitorRetentionForm(forms.ModelForm):
+    class Meta:
+        model = VisitorIdentity
+        fields = ("media_retention_days",)
+        widgets = {
+            "media_retention_days": forms.Select(
+                attrs={"class": "form-select"}
+            )
+        }
 
 
 class ScreenshotUploadForm(forms.Form):

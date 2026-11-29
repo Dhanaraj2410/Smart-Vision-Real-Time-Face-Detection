@@ -5,5 +5,7 @@ from . import views
 app_name = "dashboard"
 
 urlpatterns = [
-    path("", views.home, name="home"),
+    path("", views.landing, name="landing"),
+    path("dashboard/", views.home, name="home"),
+    path("about/", views.about, name="about"),
 ]

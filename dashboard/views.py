@@ -1,36 +1,62 @@
 from django.db.models import Avg, Count, Max, Sum
 from django.db.models.functions import TruncDate
 from django.shortcuts import render
-from django.utils.dateparse import parse_date
 
-from detection.models import DetectionRecord, DetectionSession
+from detection.forms import SessionHistoryFilterForm
+from detection.models import (
+    DetectionRecord,
+    SavedRecording,
+    SavedScreenshot,
+)
+from detection.querysets import filtered_history_queryset
+
+
+def landing(request):
+    return render(request, "dashboard/landing.html")
 
 
 def home(request):
-    if not request.user.is_authenticated:
-        return render(request, "dashboard/landing.html")
+    filter_form = SessionHistoryFilterForm(request.GET)
+    if not filter_form.is_valid():
+        response = render(
+            request,
+            "dashboard/home.html",
+            {
+                "filter_form": filter_form,
+                "sessions": (),
+                "chart_data": [],
+                "session_count": 0,
+                "total_faces": 0,
+                "average_fps": 0,
+                "screenshot_count": 0,
+                "recording_count": 0,
+            },
+        )
+        response.status_code = 400
+        return response
 
-    sessions = DetectionSession.objects.filter(user=request.user)
-    date_from = parse_date(request.GET.get("from", ""))
-    date_to = parse_date(request.GET.get("to", ""))
-    if date_from:
-        sessions = sessions.filter(started_at__date__gte=date_from)
-    if date_to:
-        sessions = sessions.filter(started_at__date__lte=date_to)
-
+    sessions = filtered_history_queryset(
+        request.visitor_id,
+        filter_form.cleaned_data,
+    )
     totals = sessions.aggregate(
-        session_count=Count("id"),
+        session_count=Count("pk"),
         total_faces=Sum("total_face_detections"),
         max_faces=Max("max_faces"),
         average_fps=Avg("average_fps"),
         eye_frames=Sum("eye_detection_frames"),
         smile_frames=Sum("smile_detection_frames"),
     )
-    samples = DetectionRecord.objects.filter(session__user=request.user)
-    if date_from:
-        samples = samples.filter(timestamp__date__gte=date_from)
-    if date_to:
-        samples = samples.filter(timestamp__date__lte=date_to)
+    samples = DetectionRecord.objects.filter(
+        session__visitor_id=request.visitor_id,
+        session__user__isnull=True,
+    )
+    start_date = filter_form.cleaned_data["start_date"]
+    end_date = filter_form.cleaned_data["end_date"]
+    if start_date:
+        samples = samples.filter(timestamp__date__gte=start_date)
+    if end_date:
+        samples = samples.filter(timestamp__date__lte=end_date)
     chart_data = [
         {
             "date": row["day"].isoformat(),
@@ -47,25 +73,38 @@ def home(request):
         )
         .order_by("day")
     ]
+    screenshots = SavedScreenshot.objects.filter(
+        visitor_id=request.visitor_id,
+        user__isnull=True,
+    ).select_related("session")
+    recordings = SavedRecording.objects.filter(
+        visitor_id=request.visitor_id,
+        user__isnull=True,
+    ).select_related("session")
     return render(
         request,
         "dashboard/home.html",
         {
+            "filter_form": filter_form,
             "sessions": sessions[:8],
-            "date_from": date_from,
-            "date_to": date_to,
             "session_count": totals["session_count"],
-            "total_faces": totals["total_faces"],
-            "max_faces": totals["max_faces"],
-            "average_fps": totals["average_fps"],
-            "eye_frames": totals["eye_frames"],
-            "smile_frames": totals["smile_frames"],
+            "total_faces": totals["total_faces"] or 0,
+            "max_faces": totals["max_faces"] or 0,
+            "average_fps": totals["average_fps"] or 0,
+            "eye_frames": totals["eye_frames"] or 0,
+            "smile_frames": totals["smile_frames"] or 0,
+            "screenshot_count": screenshots.count(),
+            "recording_count": recordings.count(),
             "chart_data": chart_data,
-            "recent_screenshots": request.user.saved_screenshots.select_related(
-                "session"
-            )[:4],
-            "recent_recordings": request.user.saved_recordings.select_related(
-                "session"
-            )[:4],
+            "recent_screenshots": screenshots[:4],
+            "recent_recordings": recordings[:4],
         },
     )
+
+
+def about(request):
+    return render(request, "dashboard/about.html")
+
+
+def server_error(request):
+    return render(request, "errors/500.html", status=500)

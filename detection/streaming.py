@@ -11,7 +11,7 @@ from aiortc.contrib.media import MediaRelay
 from av import VideoFrame
 from asgiref.sync import sync_to_async
 from django.conf import settings
-from django.db import DatabaseError
+from django.db import DatabaseError, close_old_connections
 from django.utils import timezone
 
 from .models import DetectionRecord, DetectionSession
@@ -68,6 +68,7 @@ class SessionMetrics:
 
 class StreamOptions:
     def __init__(self):
+        self.faces_enabled = True
         self.eyes_enabled = True
         self.smiles_enabled = True
         self.privacy_enabled = False
@@ -77,7 +78,13 @@ class StreamOptions:
     def update(self, payload):
         if not isinstance(payload, dict) or payload.get("type") != "settings":
             return False
-        for key in ("eyes_enabled", "smiles_enabled", "privacy_enabled", "paused"):
+        for key in (
+            "faces_enabled",
+            "eyes_enabled",
+            "smiles_enabled",
+            "privacy_enabled",
+            "paused",
+        ):
             value = payload.get(key)
             if isinstance(value, bool):
                 setattr(self, key, value)
@@ -115,6 +122,7 @@ class ProcessedVideoTrack(MediaStreamTrack):
             rendered, current_stats = await asyncio.to_thread(
                 self.session.processor.process,
                 source,
+                self.session.options.faces_enabled,
                 self.session.options.eyes_enabled,
                 self.session.options.smiles_enabled,
                 self.session.options.privacy_enabled,
@@ -191,11 +199,12 @@ class WebRTCSession:
 
     async def save_record(self, stats):
         try:
-            await sync_to_async(DetectionRecord.objects.create, thread_sensitive=True)(
-                session_id=self.database_id,
-                face_count=stats["face_count"],
-                eye_count=stats["eye_count"],
-                smile_count=stats["smile_count"],
+            await sync_to_async(
+                save_detection_record,
+                thread_sensitive=False,
+            )(
+                self.database_id,
+                stats,
             )
         except DatabaseError:
             logger.exception(
@@ -221,11 +230,10 @@ class WebRTCSession:
                     final_status = DetectionSession.Status.FAILED
             stats = self.metrics.snapshot()
             try:
-                await sync_to_async(finalize_session, thread_sensitive=True)(
-                    self.database_id,
-                    stats,
-                    final_status,
-                )
+                await sync_to_async(
+                    finalize_session,
+                    thread_sensitive=False,
+                )(self.database_id, stats, final_status)
             except DatabaseError:
                 logger.exception(
                     "Could not finalize database metrics for session %s",
@@ -246,7 +254,7 @@ async def reserve_session_slot(owner_id):
             len(active_sessions) + len(pending_sessions)
             >= settings.WEBRTC_MAX_SESSIONS
             or active_for_user + pending_for_user
-            >= settings.WEBRTC_MAX_SESSIONS_PER_USER
+            >= settings.WEBRTC_MAX_SESSIONS_PER_VISITOR
         ):
             return None
         reservation = str(uuid.uuid4())
@@ -264,16 +272,33 @@ def activate_session(reservation, session):
 
 
 def finalize_session(database_id, stats, status):
-    DetectionSession.objects.filter(
-        pk=database_id,
-        status=DetectionSession.Status.ACTIVE,
-    ).update(
-        ended_at=timezone.now(),
-        total_frames=stats["total_frames"],
-        max_faces=stats["max_faces"],
-        total_face_detections=stats["total_face_detections"],
-        eye_detection_frames=stats["eye_detection_frames"],
-        smile_detection_frames=stats["smile_detection_frames"],
-        average_fps=stats["average_fps"],
-        status=status,
-    )
+    close_old_connections()
+    try:
+        DetectionSession.objects.filter(
+            pk=database_id,
+            status=DetectionSession.Status.ACTIVE,
+        ).update(
+            ended_at=timezone.now(),
+            total_frames=stats["total_frames"],
+            max_faces=stats["max_faces"],
+            total_face_detections=stats["total_face_detections"],
+            eye_detection_frames=stats["eye_detection_frames"],
+            smile_detection_frames=stats["smile_detection_frames"],
+            average_fps=stats["average_fps"],
+            status=status,
+        )
+    finally:
+        close_old_connections()
+
+
+def save_detection_record(database_id, stats):
+    close_old_connections()
+    try:
+        DetectionRecord.objects.create(
+            session_id=database_id,
+            face_count=stats["face_count"],
+            eye_count=stats["eye_count"],
+            smile_count=stats["smile_count"],
+        )
+    finally:
+        close_old_connections()

@@ -2,7 +2,7 @@
 {% block title %}Session history · Smart Vision{% endblock %}
 {% block content %}
 <div class="d-flex justify-content-between align-items-center mb-4">
-  <div><h1 class="h2 mb-1">Session history</h1><p class="text-secondary mb-0">Only your own sessions are shown.</p></div>
+  <div><h1 class="h2 mb-1">Session history</h1><p class="text-secondary mb-0">Only sessions linked to this browser are shown.</p></div>
   <div class="d-flex gap-2">
     <a class="btn btn-outline-primary" href="{% url 'detection:export_history_csv' %}{% if request.GET %}?{{ request.GET.urlencode }}{% endif %}">Export CSV</a>
     <a class="btn btn-primary" href="{% url 'detection:live' %}">New session</a>

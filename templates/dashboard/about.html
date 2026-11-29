@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}About Smart Vision{% endblock %}
+{% block content %}
+<header class="mb-5">
+  <p class="section-eyebrow mb-1">About the project</p>
+  <h1 class="display-5 fw-bold">Computer vision, made approachable.</h1>
+  <p class="lead text-secondary col-lg-9">
+    Smart Vision is a browser-based demonstration of real-time face, eye, and smile-pattern
+    detection. It combines browser camera capture with server-side OpenCV processing over WebRTC.
+  </p>
+</header>
+<div class="row g-4 mb-5">
+  <section class="col-lg-7">
+    <div class="card border-0 shadow-sm h-100"><div class="card-body p-4">
+      <h2 class="h4">How detection works</h2>
+      <ol class="about-steps mb-0">
+        <li>Your browser requests permission to capture video from its camera.</li>
+        <li>Frames are sent to the application over a WebRTC connection; the web server does not open its own camera.</li>
+        <li>OpenCV Haar Cascade classifiers locate faces and optionally inspect eye and smile-pattern regions.</li>
+        <li>Temporary IDs, detection counts, and frame-rate information are returned with the processed video.</li>
+      </ol>
+    </div></div>
+  </section>
+  <section class="col-lg-5">
+    <div class="card border-0 shadow-sm h-100"><div class="card-body p-4">
+      <h2 class="h4">Technologies</h2>
+      <ul class="technology-list mb-0">
+        <li><strong>Python and Django</strong> for web application and APIs</li>
+        <li><strong>OpenCV</strong> for Haar Cascade detection</li>
+        <li><strong>WebRTC and aiortc</strong> for browser-to-server video streaming</li>
+        <li><strong>MySQL or SQLite</strong> through Django ORM for session metadata</li>
+        <li><strong>Bootstrap and JavaScript</strong> for responsive browser UI</li>
+      </ul>
+    </div></div>
+  </section>
+</div>
+<div class="alert alert-info" role="note">
+  Smile-pattern detection only marks visual patterns. It does not recognize identity, determine
+  emotion, or make conclusions about a person.
+</div>
+<div class="privacy-panel rounded-4 p-4 mt-4">
+  <h2 class="h5">Your privacy and saved media</h2>
+  <p class="mb-3">Camera access starts only after you choose to start it. Screenshots and recordings are saved only after you explicitly request them. Session history is linked to a signed browser identifier, not a public account.</p>
+  <a class="btn btn-outline-primary" href="{% url 'detection:live' %}">Try Live Detection</a>
+</div>
+{% endblock %}

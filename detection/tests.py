@@ -2,6 +2,7 @@ import asyncio
 import csv
 import json
 import tempfile
+import uuid
 from datetime import timedelta
 from fractions import Fraction
 from io import BytesIO, StringIO
@@ -10,15 +11,23 @@ from aiortc import MediaStreamTrack, RTCPeerConnection, RTCSessionDescription
 from av import VideoFrame
 import numpy as np
 from PIL import Image
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.signing import get_cookie_signer
 from django.core.management import call_command
 from django.test import AsyncClient, TestCase, TransactionTestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from .models import DetectionSession, SavedRecording, SavedScreenshot
+from .middleware import VisitorIdentityMiddleware
+from .models import (
+    DetectionSession,
+    SavedRecording,
+    SavedScreenshot,
+    VisitorIdentity,
+)
 from .processing import VisionFrameProcessor
 from .streaming import (
     SessionMetrics,
@@ -32,52 +41,54 @@ from .streaming import (
 User = get_user_model()
 
 
+def set_visitor_cookie(client, visitor_id):
+    signer = get_cookie_signer(
+        salt=(
+            settings.VISITOR_COOKIE_NAME
+            + VisitorIdentityMiddleware.cookie_salt
+        ),
+    )
+    client.cookies[settings.VISITOR_COOKIE_NAME] = signer.sign(str(visitor_id))
+
+
 class DetectionDataTests(TestCase):
     def setUp(self):
-        self.owner = User.objects.create_user(
-            username="owner",
-            email="owner@example.com",
-            password="SecurePass!2345",
+        self.visitor = VisitorIdentity.objects.create(visitor_id=uuid.uuid4())
+        self.other_visitor = VisitorIdentity.objects.create(
+            visitor_id=uuid.uuid4()
         )
-        self.other_user = User.objects.create_user(
-            username="other",
-            email="other@example.com",
-            password="SecurePass!2345",
-        )
+        set_visitor_cookie(self.client, self.visitor.visitor_id)
         self.session = DetectionSession.objects.create(
-            user=self.owner,
+            visitor=self.visitor,
             total_frames=10,
             total_face_detections=3,
             average_fps=20.0,
             status=DetectionSession.Status.COMPLETED,
         )
         self.other_session = DetectionSession.objects.create(
-            user=self.other_user,
+            visitor=self.other_visitor,
             total_frames=7,
             total_face_detections=99,
             average_fps=10.0,
             status=DetectionSession.Status.COMPLETED,
         )
 
-    def test_dashboard_aggregates_only_the_signed_in_users_sessions(self):
-        self.client.force_login(self.owner)
-
+    def test_dashboard_aggregates_only_this_visitors_sessions(self):
         response = self.client.get(reverse("dashboard:home"))
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.context["session_count"], 1)
         self.assertEqual(response.context["total_faces"], 3)
 
-    def test_history_status_filter_is_scoped_to_the_signed_in_user(self):
+    def test_history_status_filter_is_scoped_to_this_visitor(self):
         active = DetectionSession.objects.create(
-            user=self.owner,
+            visitor=self.visitor,
             status=DetectionSession.Status.ACTIVE,
         )
         DetectionSession.objects.create(
-            user=self.other_user,
+            visitor=self.other_visitor,
             status=DetectionSession.Status.ACTIVE,
         )
-        self.client.force_login(self.owner)
 
         response = self.client.get(
             reverse("detection:history"),
@@ -91,8 +102,6 @@ class DetectionDataTests(TestCase):
         )
 
     def test_history_rejects_an_unknown_status_filter(self):
-        self.client.force_login(self.owner)
-
         response = self.client.get(
             reverse("detection:history"),
             {"status": "suspended"},
@@ -101,9 +110,9 @@ class DetectionDataTests(TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertFalse(response.context["sessions"].exists())
 
-    def test_history_date_range_summarizes_only_matching_owner_sessions(self):
+    def test_history_date_range_summarizes_only_matching_visitor_sessions(self):
         old_session = DetectionSession.objects.create(
-            user=self.owner,
+            visitor=self.visitor,
             total_face_detections=100,
             average_fps=5.0,
         )
@@ -111,8 +120,6 @@ class DetectionDataTests(TestCase):
             started_at=timezone.now() - timedelta(days=8)
         )
         today = timezone.localdate()
-        self.client.force_login(self.owner)
-
         response = self.client.get(
             reverse("detection:history"),
             {
@@ -131,7 +138,6 @@ class DetectionDataTests(TestCase):
         )
 
     def test_history_rejects_invalid_date_ranges(self):
-        self.client.force_login(self.owner)
         today = timezone.localdate()
 
         response = self.client.get(
@@ -145,18 +151,16 @@ class DetectionDataTests(TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn("end_date", response.context["filter_form"].errors)
 
-    def test_history_paginates_owner_scoped_filtered_sessions(self):
+    def test_history_paginates_visitor_scoped_filtered_sessions(self):
         DetectionSession.objects.bulk_create(
             [
                 DetectionSession(
-                    user=self.owner,
+                    visitor=self.visitor,
                     status=DetectionSession.Status.COMPLETED,
                 )
                 for _ in range(25)
             ]
         )
-        self.client.force_login(self.owner)
-
         first_page = self.client.get(
             reverse("detection:history"),
             {"status": DetectionSession.Status.COMPLETED, "page": 1},
@@ -171,22 +175,20 @@ class DetectionDataTests(TestCase):
         self.assertEqual(second_page.context["page_obj"].number, 2)
         self.assertEqual(len(second_page.context["sessions"]), 1)
         self.assertEqual(
-            second_page.context["sessions"][0].user_id,
-            self.owner.pk,
+            second_page.context["sessions"][0].visitor_id,
+            self.visitor.pk,
         )
         self.assertContains(first_page, "status=completed&amp;page=2")
 
     def test_history_orders_by_selected_metric_with_deterministic_results(self):
         fewer_faces = DetectionSession.objects.create(
-            user=self.owner,
+            visitor=self.visitor,
             total_face_detections=1,
         )
         more_faces = DetectionSession.objects.create(
-            user=self.owner,
+            visitor=self.visitor,
             total_face_detections=50,
         )
-        self.client.force_login(self.owner)
-
         response = self.client.get(
             reverse("detection:history"),
             {"order": "faces"},
@@ -197,9 +199,7 @@ class DetectionDataTests(TestCase):
         self.assertEqual(sessions[0].pk, more_faces.pk)
         self.assertEqual(sessions[-1].pk, fewer_faces.pk)
 
-    def test_session_detail_does_not_disclose_another_users_session(self):
-        self.client.force_login(self.owner)
-
+    def test_session_detail_does_not_disclose_another_visitors_session(self):
         response = self.client.get(
             reverse(
                 "detection:session_detail",
@@ -209,8 +209,7 @@ class DetectionDataTests(TestCase):
 
         self.assertEqual(response.status_code, 404)
 
-    def test_csv_export_is_scoped_to_the_session_owner(self):
-        self.client.force_login(self.owner)
+    def test_csv_export_is_scoped_to_the_visitor(self):
         own_export = self.client.get(
             reverse(
                 "detection:export_session_csv",
@@ -228,9 +227,7 @@ class DetectionDataTests(TestCase):
         self.assertIn("Total face detections,3", own_export.content.decode())
         self.assertEqual(foreign_export.status_code, 404)
 
-    def test_history_csv_exports_only_filtered_owner_sessions(self):
-        self.client.force_login(self.owner)
-
+    def test_history_csv_exports_only_filtered_visitor_sessions(self):
         response = self.client.get(
             reverse("detection:export_history_csv"),
             {"status": DetectionSession.Status.COMPLETED},
@@ -243,8 +240,6 @@ class DetectionDataTests(TestCase):
         self.assertNotIn(str(self.other_session.session_id), response.content.decode())
 
     def test_history_csv_rejects_invalid_filters(self):
-        self.client.force_login(self.owner)
-
         response = self.client.get(
             reverse("detection:export_history_csv"),
             {"status": "unknown"},
@@ -253,9 +248,8 @@ class DetectionDataTests(TestCase):
         self.assertEqual(response.status_code, 400)
 
     def test_completed_session_can_be_deleted_but_active_session_cannot(self):
-        self.client.force_login(self.owner)
         active = DetectionSession.objects.create(
-            user=self.owner,
+            visitor=self.visitor,
             status=DetectionSession.Status.ACTIVE,
         )
 
@@ -282,11 +276,11 @@ class DetectionDataTests(TestCase):
 
     def test_stale_session_cleanup_only_marks_old_active_sessions_failed(self):
         stale = DetectionSession.objects.create(
-            user=self.owner,
+            visitor=self.visitor,
             status=DetectionSession.Status.ACTIVE,
         )
         recent = DetectionSession.objects.create(
-            user=self.owner,
+            visitor=self.visitor,
             status=DetectionSession.Status.ACTIVE,
         )
         DetectionSession.objects.filter(pk=stale.pk).update(
@@ -304,8 +298,7 @@ class DetectionDataTests(TestCase):
         self.assertEqual(stale.status, DetectionSession.Status.FAILED)
         self.assertEqual(recent.status, DetectionSession.Status.ACTIVE)
 
-    def test_assets_reject_a_session_owned_by_another_user(self):
-        self.client.force_login(self.owner)
+    def test_assets_reject_a_session_owned_by_another_visitor(self):
         image_bytes = self._jpeg_bytes()
         screenshot = SimpleUploadedFile(
             "capture.jpg",
@@ -323,9 +316,9 @@ class DetectionDataTests(TestCase):
 
         self.assertEqual(response.status_code, 404)
 
-    def test_model_rejects_cross_owner_screenshot_link(self):
+    def test_model_rejects_cross_visitor_screenshot_link(self):
         screenshot = SavedScreenshot(
-            user=self.other_user,
+            visitor=self.other_visitor,
             session=self.session,
             image="screenshots/other/capture.jpg",
         )
@@ -345,13 +338,9 @@ class ScreenshotUploadTests(TestCase):
         self.temp_media = tempfile.TemporaryDirectory()
         self.media_settings = override_settings(MEDIA_ROOT=self.temp_media.name)
         self.media_settings.enable()
-        self.user = User.objects.create_user(
-            username="camera-user",
-            email="camera@example.com",
-            password="SecurePass!2345",
-        )
-        self.session = DetectionSession.objects.create(user=self.user)
-        self.client.force_login(self.user)
+        self.visitor = VisitorIdentity.objects.create(visitor_id=uuid.uuid4())
+        set_visitor_cookie(self.client, self.visitor.visitor_id)
+        self.session = DetectionSession.objects.create(visitor=self.visitor)
 
     def tearDown(self):
         self.media_settings.disable()
@@ -389,12 +378,10 @@ class ScreenshotUploadTests(TestCase):
         )
         file_response.close()
 
-        other = User.objects.create_user(
-            username="visitor",
-            email="visitor@example.com",
-            password="SecurePass!2345",
+        other = VisitorIdentity.objects.create(
+            visitor_id=uuid.uuid4(),
         )
-        self.client.force_login(other)
+        set_visitor_cookie(self.client, other.visitor_id)
         self.assertEqual(
             self.client.get(
                 reverse("detection:screenshot_file", args=(screenshot.pk,))
@@ -408,7 +395,7 @@ class ScreenshotUploadTests(TestCase):
 
     def test_recordings_are_served_with_private_security_headers(self):
         recording = SavedRecording.objects.create(
-            user=self.user,
+            visitor=self.visitor,
             session=self.session,
             video=SimpleUploadedFile(
                 "capture.webm",
@@ -451,6 +438,21 @@ class ScreenshotUploadTests(TestCase):
         )
 
         self.assertFalse(form.is_valid())
+
+
+class VisitorGalleryTests(TestCase):
+    def test_gallery_saves_browser_scoped_retention_preference(self):
+        response = self.client.get(reverse("detection:gallery"))
+        visitor_id = response.wsgi_request.visitor_id
+
+        saved = self.client.post(
+            reverse("detection:gallery"),
+            {"media_retention_days": "30"},
+        )
+
+        self.assertRedirects(saved, reverse("detection:gallery"))
+        visitor = VisitorIdentity.objects.get(visitor_id=visitor_id)
+        self.assertEqual(visitor.media_retention_days, 30)
 
 
 class ExpiredMediaCleanupTests(TestCase):
@@ -571,11 +573,57 @@ class ExpiredMediaCleanupTests(TestCase):
             SavedScreenshot.objects.filter(pk=other_screenshot.pk).exists()
         )
 
+    def test_visitor_retention_cleans_only_that_visitors_expired_media(self):
+        visitor = VisitorIdentity.objects.create(
+            visitor_id=uuid.uuid4(),
+            media_retention_days=30,
+        )
+        other_visitor = VisitorIdentity.objects.create(
+            visitor_id=uuid.uuid4(),
+            media_retention_days=30,
+        )
+        session = DetectionSession.objects.create(
+            visitor=visitor,
+            status=DetectionSession.Status.COMPLETED,
+        )
+        other_session = DetectionSession.objects.create(
+            visitor=other_visitor,
+            status=DetectionSession.Status.COMPLETED,
+        )
+        screenshot = self._visitor_screenshot(session)
+        other_screenshot = self._visitor_screenshot(other_session)
+        cutoff_date = timezone.now() - timedelta(days=31)
+        SavedScreenshot.objects.filter(
+            pk__in=(screenshot.pk, other_screenshot.pk)
+        ).update(created_at=cutoff_date)
+
+        call_command(
+            "cleanup_expired_media",
+            visitor_id=visitor.visitor_id,
+            execute=True,
+            stdout=StringIO(),
+        )
+
+        self.assertFalse(SavedScreenshot.objects.filter(pk=screenshot.pk).exists())
+        self.assertTrue(
+            SavedScreenshot.objects.filter(pk=other_screenshot.pk).exists()
+        )
+
     def _screenshot(self, session):
         buffer = BytesIO()
         Image.new("RGB", (8, 8), color="purple").save(buffer, format="JPEG")
         return SavedScreenshot.objects.create(
             user=session.user,
+            session=session,
+            image=SimpleUploadedFile("capture.jpg", buffer.getvalue()),
+        )
+
+    @staticmethod
+    def _visitor_screenshot(session):
+        buffer = BytesIO()
+        Image.new("RGB", (8, 8), color="purple").save(buffer, format="JPEG")
+        return SavedScreenshot.objects.create(
+            visitor=session.visitor,
             session=session,
             image=SimpleUploadedFile("capture.jpg", buffer.getvalue()),
         )
@@ -603,6 +651,7 @@ class VideoProcessingTests(TestCase):
 
         rendered, stats = processor.process(
             frame,
+            faces_enabled=True,
             eyes_enabled=False,
             smiles_enabled=True,
             privacy_enabled=True,
@@ -614,6 +663,18 @@ class VideoProcessingTests(TestCase):
         self.assertEqual(stats["eye_count"], 1)
         self.assertEqual(stats["smile_count"], 1)
         self.assertGreater(stats["fps"], 0)
+
+        _, disabled_stats = processor.process(
+            frame,
+            faces_enabled=False,
+            eyes_enabled=False,
+            smiles_enabled=False,
+            privacy_enabled=False,
+        )
+
+        self.assertEqual(disabled_stats["face_count"], 0)
+        self.assertEqual(disabled_stats["eye_count"], 0)
+        self.assertEqual(disabled_stats["smile_count"], 0)
 
     def test_aggregate_metrics_count_feature_frames_once(self):
         metrics = SessionMetrics()
@@ -633,6 +694,7 @@ class VideoProcessingTests(TestCase):
         accepted = options.update(
             {
                 "type": "settings",
+                "faces_enabled": False,
                 "eyes_enabled": False,
                 "smiles_enabled": "false",
                 "paused": True,
@@ -640,6 +702,7 @@ class VideoProcessingTests(TestCase):
         )
 
         self.assertTrue(accepted)
+        self.assertFalse(options.faces_enabled)
         self.assertFalse(options.eyes_enabled)
         self.assertTrue(options.smiles_enabled)
         self.assertTrue(options.paused)
@@ -663,7 +726,7 @@ class VideoProcessingTests(TestCase):
 
 
 class WebRTCRequestTests(TransactionTestCase):
-    def test_offer_rejects_anonymous_user(self):
+    def test_offer_rejects_an_invalid_offer_without_login(self):
         async def make_request():
             return await AsyncClient().post(
                 reverse("detection:webrtc_offer"),
@@ -673,38 +736,24 @@ class WebRTCRequestTests(TransactionTestCase):
 
         response = asyncio.run(make_request())
 
-        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.status_code, 400)
 
-    def test_offer_rejects_malformed_payload_for_authenticated_user(self):
+    def test_offer_rejects_malformed_payload_without_login(self):
         async def make_request():
-            client = AsyncClient()
-            await client.aforce_login(self.user)
-            return await client.post(
+            return await AsyncClient().post(
                 reverse("detection:webrtc_offer"),
                 data="{",
                 content_type="application/json",
             )
 
-        self.user = User.objects.create_user(
-            username="rtc-user",
-            email="rtc@example.com",
-            password="SecurePass!2345",
-        )
         response = asyncio.run(make_request())
 
         self.assertEqual(response.status_code, 400)
 
     @override_settings(WEBRTC_STUN_SERVER="", WEBRTC_TURN_SERVER="")
     def test_synthetic_video_completes_webrtc_offer_and_returns_processed_frames(self):
-        user = User.objects.create_user(
-            username="video-user",
-            email="video@example.com",
-            password="SecurePass!2345",
-        )
-
         async def run_exchange():
             client = AsyncClient()
-            await client.aforce_login(user)
             peer = RTCPeerConnection()
             remote_track = asyncio.get_running_loop().create_future()
 
@@ -774,3 +823,4 @@ class WebRTCRequestTests(TransactionTestCase):
         session = DetectionSession.objects.get(session_id=session_uuid)
         self.assertEqual(session.status, DetectionSession.Status.COMPLETED)
         self.assertGreaterEqual(session.total_frames, 1)
+        self.assertGreaterEqual(session.records.count(), 1)

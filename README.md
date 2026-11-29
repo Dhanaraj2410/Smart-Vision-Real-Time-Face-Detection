@@ -24,14 +24,15 @@ A computer-vision application with both a standalone Python/OpenCV desktop mode 
 
 ### Web application
 
-- Django authentication: registration, login/logout, profile editing, password change and reset
-- Login throttling blocks repeated failures for 15 minutes after five attempts per username/IP; a successful login clears the failure count
+- Anonymous public access: visitors can use detection, analytics, history, and gallery without registration or sign-in
+- A signed, HttpOnly browser identifier scopes session analytics and saved media; it is not a user account
+- Django admin remains separately available at `/admin/` for authorized maintenance
 - Browser webcam permission through `getUserMedia()` and server-side video processing with `aiortc`
 - Live face, eye and smile-pattern detection with temporary tracking IDs and FPS statistics
-- Eye/smile detection toggles, pause/resume, privacy blur, screenshot and recording controls
-- Owner-scoped session history with status/date filters, metric sorting, pagination, range summaries, and filtered CSV export
-- Private, owner-checked screenshot and recording views with upload validation, deletion, and no-store/nosniff response headers
-- User-selected media retention (manual, 30, 90, or 365 days); session analytics are retained
+- Face/eye/smile detection toggles, pause/resume, privacy blur, screenshot and recording controls
+- Visitor-scoped session history with status/date filters, metric sorting, pagination, range summaries, and filtered CSV export
+- Private, visitor-checked screenshot and recording views with upload validation, deletion, and no-store/nosniff response headers
+- Visitor-selected media retention (manual, 30, 90, or 365 days); session analytics are retained
 - MySQL-backed production configuration using environment variables; SQLite is available only as a local development/test fallback
 - Django admin, health endpoint, upload/session limits and WebRTC session capacity limits
 
@@ -39,17 +40,17 @@ A computer-vision application with both a standalone Python/OpenCV desktop mode 
 
 - `main.py` and `smart_vision/` preserve the optional standalone desktop application.
 - `manage.py` starts Django management commands; `config/` contains settings, URLs, ASGI and WSGI entry points.
-- `accounts/` implements Django-authenticated user profiles and account workflows.
-- `detection/` contains persisted session/media models, upload validation, the OpenCV frame processor and the `aiortc` WebRTC peer lifecycle.
-- `dashboard/` provides owner-scoped metrics and recent activity.
+- `accounts/` preserves legacy user-profile data and admin support; it has no public signup or login routes.
+- `detection/` contains signed visitor identity handling, session/media models, upload validation, the OpenCV frame processor and the `aiortc` WebRTC peer lifecycle.
+- `dashboard/` provides visitor-scoped metrics and recent activity.
 - `templates/` and `static/` contain the responsive Django UI and browser WebRTC client.
-- `tests/` contains desktop and Django unit/integration tests. WebRTC integration uses a synthetic source, so no physical webcam is required for tests.
+- `accounts/tests.py` and `detection/tests.py` contain Django tests; `tests/` contains desktop unit tests. WebRTC integration uses a synthetic source, so no physical webcam is required for tests.
 
 ### Video flow
 
 ```text
 Browser getUserMedia
-  -> WebRTC offer via authenticated Django ASGI endpoint
+  -> WebRTC offer via Django ASGI endpoint
   -> aiortc receives frames
   -> OpenCV Haar Cascade + centroid tracking
   -> annotated video returned over WebRTC
@@ -203,21 +204,21 @@ Important values in `.env.example`:
 | `ALLOWED_HOSTS` | Comma-separated hostnames |
 | `CSRF_TRUSTED_ORIGINS` | Full HTTPS origins for cross-host proxy setups |
 | `DB_*` | MySQL connection settings |
-| `EMAIL_*` | SMTP settings for production password-reset emails |
 | `WEBRTC_STUN_SERVER` | STUN URL(s), comma-separated |
 | `WEBRTC_TURN_SERVER` | Optional TURN URL(s), comma-separated |
 | `WEBRTC_TURN_SECRET` | Shared secret for generating short-lived TURN credentials |
-| `WEBRTC_MAX_SESSIONS*` | Global and per-user live-stream limits |
+| `WEBRTC_MAX_SESSIONS*` | Global and per-visitor live-stream limits |
+| `VISITOR_COOKIE_AGE` | Visitor browser identifier lifetime in seconds |
 | `MAX_UPLOAD_SIZE` | Maximum recording upload size in bytes |
 
 ## Session history and media retention
 
 The session history page supports status and date-range filters, sorting by
 start time, face detections or FPS, and paginated results. Its summary and CSV
-export use the selected filters and include only the signed-in user's sessions.
+export use the selected filters and include only the current browser's sessions.
 
 Automatic media cleanup is **off by default**. Users can choose a retention
-period in their profile; the default is manual deletion. Configured retention
+period in the Gallery; the default is manual deletion. Configured retention
 applies only to screenshots and recordings, preserves session analytics, and
 skips media attached to active sessions.
 
@@ -228,10 +229,11 @@ python manage.py cleanup_expired_media
 ```
 
 Only run cleanup after reviewing the counts. To delete expired media, explicitly
-add `--execute`; use `--user-id <id>` to limit an operation to one account:
+add `--execute`; use `--visitor-id <uuid>` to limit an operation to one browser
+identity. `--user-id <id>` remains available for legacy account-owned records:
 
 ```powershell
-python manage.py cleanup_expired_media --user-id 12 --execute
+python manage.py cleanup_expired_media --visitor-id 00000000-0000-0000-0000-000000000000 --execute
 ```
 
 The command never deletes session records or analytics. If scheduling it, run
@@ -370,9 +372,9 @@ not be used with a cutoff shorter than the maximum expected live session.
 - Confirm the service is running, the dedicated application user/password match `.env`, the database exists, and the user has privileges on that database.
 - Do not use the MySQL root account for the Django application.
 
-**Password reset emails do not arrive**
-- In local development, messages are printed to the console.
-- In production, configure `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `EMAIL_USE_TLS`, and `DEFAULT_FROM_EMAIL`.
+**Dashboard or history cannot reach the database**
+- Confirm the database service is running and `DB_*` values are configured correctly.
+- Check the application logs for connection details; the browser should show a friendly service error, not a database traceback.
 
 **Uploads are rejected**
 - Screenshots must be valid JPEG, PNG or WebP images and are limited to 15 MB.
@@ -409,15 +411,14 @@ empty commits or rewrite existing history to inflate the commit count.
 
 1. Replace Haar Cascades with a modern detector and benchmark accuracy/performance.
 2. Add a private cloud object-storage backend with lifecycle policies for media.
-3. Add optional email verification and account-recovery audit notifications.
-4. Add browser-based accessibility improvements and localized UI strings.
-5. Add a dedicated SFU/media service for deployments requiring many concurrent streams.
+3. Add browser-based accessibility improvements and localized UI strings.
+4. Add a dedicated SFU/media service for deployments requiring many concurrent streams.
 
 ## Resume description
 
 **Smart Vision – Real-Time Face, Eye & Smile Detection | Python, OpenCV, Computer Vision**
 - Built a Python/OpenCV desktop application and a Django web application for real-time face, eye and smile-pattern detection.
 - Integrated browser webcam capture with aiortc/WebRTC and server-side Haar Cascade processing, temporary centroid tracking, FPS monitoring and privacy blur.
-- Implemented Django authentication, MySQL-ready session analytics, owner-scoped screenshot/recording storage, dashboard visualizations and CSV exports.
+- Implemented anonymous browser-scoped session analytics, private screenshot/recording storage, dashboard visualizations and CSV exports using Django ORM with MySQL deployment support.
 
 **Deployment status:** The repository contains deployment configuration guidance, but no public instance has been deployed. A final live URL requires a hosting provider, domain, TURN service, and configured MySQL credentials.

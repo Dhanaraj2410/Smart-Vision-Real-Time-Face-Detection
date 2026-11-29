@@ -1,30 +1,88 @@
 {% extends "base.html" %}
-{% block title %}Smart Vision · Real-time computer vision{% endblock %}
+{% block title %}Smart Vision | Browser-based face detection{% endblock %}
 {% block content %}
-<section class="landing-hero rounded-4 p-4 p-lg-5 mb-4">
+<section class="landing-hero rounded-4 p-4 p-lg-5 mb-5">
   <div class="row align-items-center g-4">
     <div class="col-lg-7">
-      <span class="badge rounded-pill text-bg-light mb-3">Privacy-conscious computer vision</span>
-      <h1 class="display-5 fw-bold">See your world with Smart Vision.</h1>
-      <p class="lead text-secondary mt-3">Run real-time face, eye and smile-pattern detection in your browser, then review private session analytics.</p>
-      <div class="d-flex flex-wrap gap-2 mt-4">
-        <a class="btn btn-primary btn-lg" href="{% url 'accounts:register' %}">Create a free account</a>
-        <a class="btn btn-outline-primary btn-lg" href="{% url 'accounts:login' %}">Sign in</a>
+      <span class="badge rounded-pill text-bg-primary mb-3">Private by design · No account required</span>
+      <h1 class="display-4 fw-bold mb-3">See computer vision in action.</h1>
+      <p class="lead text-secondary mb-4">
+        Explore real-time face, eye, and smile-pattern detection using your browser camera.
+        Video is streamed for processing only while a session is active. Session analytics are stored for this browser, but video is not saved unless you choose to record it.
+      </p>
+      <div class="d-flex flex-wrap gap-2">
+        <a class="btn btn-primary btn-lg" href="{% url 'detection:live' %}">Start Detection</a>
+        <a class="btn btn-outline-secondary btn-lg" href="{% url 'dashboard:about' %}">How it works</a>
       </div>
     </div>
     <div class="col-lg-5">
-      <div class="feature-preview p-4">
-        <div class="d-flex justify-content-between"><span>LIVE ANALYSIS</span><span class="text-success">● READY</span></div>
-        <div class="preview-face mx-auto my-4"></div>
-        <div class="d-flex justify-content-between small"><span>Face count <strong>—</strong></span><span>FPS <strong>—</strong></span></div>
+      <div class="feature-preview rounded-4 p-4 text-center">
+        <div class="camera-frame mx-auto mb-3" aria-hidden="true">
+          <div class="camera-face"></div>
+          <span class="camera-corner top-left"></span>
+          <span class="camera-corner top-right"></span>
+          <span class="camera-corner bottom-left"></span>
+          <span class="camera-corner bottom-right"></span>
+        </div>
+        <p class="mb-1 fw-semibold">Your camera. Your choice.</p>
+        <p class="small text-secondary mb-0">Nothing is recorded unless you request it.</p>
       </div>
     </div>
   </div>
 </section>
-<div class="row g-3">
-  <div class="col-md-4"><div class="card h-100"><div class="card-body"><h2 class="h5">Live detection</h2><p class="text-secondary mb-0">Browser camera access is permission-based. Frames are processed server-side over WebRTC.</p></div></div></div>
-  <div class="col-md-4"><div class="card h-100"><div class="card-body"><h2 class="h5">Your analytics</h2><p class="text-secondary mb-0">Review session summaries and export reports from your private dashboard.</p></div></div></div>
-  <div class="col-md-4"><div class="card h-100"><div class="card-body"><h2 class="h5">Privacy controls</h2><p class="text-secondary mb-0">Enable face blur and delete saved images or recordings whenever you choose.</p></div></div></div>
-</div>
-<p class="small text-secondary mt-4">Smile-pattern detection is a visual classifier and does not infer a person's emotions or identity.</p>
+
+<section class="mb-5" aria-labelledby="features-heading">
+  <div class="mb-3">
+    <p class="section-eyebrow mb-1">Explore the features</p>
+    <h2 class="h3 fw-bold" id="features-heading">A clear view of visual detection</h2>
+  </div>
+  <div class="row g-3">
+    <div class="col-md-4">
+      <article class="card feature-card h-100 border-0 shadow-sm">
+        <div class="card-body p-4">
+          <span class="feature-number">01</span>
+          <h3 class="h5 mt-3">Face detection</h3>
+          <p class="text-secondary mb-0">Locate faces in the live video and track them with temporary session IDs.</p>
+        </div>
+      </article>
+    </div>
+    <div class="col-md-4">
+      <article class="card feature-card h-100 border-0 shadow-sm">
+        <div class="card-body p-4">
+          <span class="feature-number">02</span>
+          <h3 class="h5 mt-3">Eye detection</h3>
+          <p class="text-secondary mb-0">Optionally highlight eye regions within detected faces.</p>
+        </div>
+      </article>
+    </div>
+    <div class="col-md-4">
+      <article class="card feature-card h-100 border-0 shadow-sm">
+        <div class="card-body p-4">
+          <span class="feature-number">03</span>
+          <h3 class="h5 mt-3">Smile patterns</h3>
+          <p class="text-secondary mb-0">Explore visual smile-pattern detection; it does not infer a person's emotions.</p>
+        </div>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section class="mb-5" aria-labelledby="steps-heading">
+  <div class="mb-3">
+    <p class="section-eyebrow mb-1">How it works</p>
+    <h2 class="h3 fw-bold" id="steps-heading">Start in three simple steps</h2>
+  </div>
+  <div class="row g-3">
+    <div class="col-md-4"><div class="step-card h-100"><span>1</span><h3 class="h6 mt-3">Open Live Detection</h3><p class="text-secondary mb-0">No registration or sign-in is needed.</p></div></div>
+    <div class="col-md-4"><div class="step-card h-100"><span>2</span><h3 class="h6 mt-3">Allow camera access</h3><p class="text-secondary mb-0">Your browser asks for permission before the camera starts.</p></div></div>
+    <div class="col-md-4"><div class="step-card h-100"><span>3</span><h3 class="h6 mt-3">Explore the controls</h3><p class="text-secondary mb-0">Pause, adjust detections, or stop the camera whenever you like.</p></div></div>
+  </div>
+</section>
+
+<section class="stack-strip rounded-4 p-4" aria-labelledby="stack-heading">
+  <div class="row align-items-center g-3">
+    <div class="col-lg-4"><h2 class="h5 fw-bold mb-1" id="stack-heading">Built with proven tools</h2><p class="text-secondary mb-0">Python · Django · OpenCV · WebRTC</p></div>
+    <div class="col-lg-8 text-lg-end"><a href="{% url 'dashboard:about' %}" class="btn btn-outline-primary">Discover the technology</a></div>
+  </div>
+</section>
 {% endblock %}

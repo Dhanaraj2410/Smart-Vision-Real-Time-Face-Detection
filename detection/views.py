@@ -10,7 +10,6 @@ from aiortc import RTCPeerConnection, RTCSessionDescription
 from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.contrib import messages
-from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.core.paginator import Paginator
 from django.db import DatabaseError
@@ -30,10 +29,17 @@ from .forms import (
     RecordingUploadForm,
     ScreenshotUploadForm,
     SessionHistoryFilterForm,
+    VisitorRetentionForm,
 )
 from .ice import new_ice_configuration
-from .models import DetectionSession, SavedRecording, SavedScreenshot
+from .models import (
+    DetectionSession,
+    SavedRecording,
+    SavedScreenshot,
+    VisitorIdentity,
+)
 from .processing import VisionFrameProcessor
+from .querysets import filtered_history_queryset, visitor_sessions
 from .streaming import (
     WebRTCSession,
     active_sessions,
@@ -46,40 +52,30 @@ from .streaming import (
 logger = logging.getLogger(__name__)
 MAX_SIGNALING_BYTES = 1024 * 1024
 SESSION_HISTORY_PAGE_SIZE = 25
-SESSION_HISTORY_ORDERINGS = {
-    "newest": ("-started_at", "-pk"),
-    "oldest": ("started_at", "pk"),
-    "faces": ("-total_face_detections", "-started_at", "-pk"),
-    "fps": ("-average_fps", "-started_at", "-pk"),
-}
 
 
-def filtered_history_queryset(user, filters):
-    sessions = DetectionSession.objects.filter(user=user)
-    if filters["status"]:
-        sessions = sessions.filter(status=filters["status"])
-    if filters["start_date"]:
-        sessions = sessions.filter(started_at__date__gte=filters["start_date"])
-    if filters["end_date"]:
-        sessions = sessions.filter(started_at__date__lte=filters["end_date"])
-    ordering = filters["order"] or "newest"
-    return sessions.order_by(*SESSION_HISTORY_ORDERINGS[ordering])
-
-
-@login_required
 def live(request):
-    _, browser_ice_servers = new_ice_configuration()
+    try:
+        _, browser_ice_servers = new_ice_configuration()
+        ice_error = None
+    except ImproperlyConfigured:
+        logger.exception("WebRTC ICE settings are invalid.")
+        browser_ice_servers = []
+        ice_error = (
+            "Live detection is not configured on this server. "
+            "Please try again later."
+        )
     return render(
         request,
         "detection/live.html",
         {
             "browser_ice_servers": browser_ice_servers,
             "max_recording_bytes": settings.MAX_UPLOAD_SIZE,
+            "ice_error": ice_error,
         },
     )
 
 
-@login_required
 def history(request):
     filter_form = SessionHistoryFilterForm(request.GET)
     if not filter_form.is_valid():
@@ -95,7 +91,7 @@ def history(request):
         return response
 
     sessions = filtered_history_queryset(
-        request.user,
+        request.visitor_id,
         filter_form.cleaned_data,
     )
     totals = sessions.aggregate(
@@ -122,14 +118,13 @@ def history(request):
     )
 
 
-@login_required
 def export_history_csv(request):
     filter_form = SessionHistoryFilterForm(request.GET)
     if not filter_form.is_valid():
         return HttpResponseBadRequest("Invalid session history filters.")
 
     sessions = filtered_history_queryset(
-        request.user,
+        request.visitor_id,
         filter_form.cleaned_data,
     )
     response = HttpResponse(content_type="text/csv; charset=utf-8")
@@ -165,11 +160,9 @@ def export_history_csv(request):
     return response
 
 
-@login_required
 def session_detail(request, session_id):
     session = get_object_or_404(
-        DetectionSession,
-        user=request.user,
+        visitor_sessions(request.visitor_id),
         session_id=session_id,
     )
     return render(
@@ -184,11 +177,9 @@ def session_detail(request, session_id):
     )
 
 
-@login_required
 def export_session_csv(request, session_id):
     session = get_object_or_404(
-        DetectionSession,
-        user=request.user,
+        visitor_sessions(request.visitor_id),
         session_id=session_id,
     )
     response = HttpResponse(content_type="text/csv; charset=utf-8")
@@ -225,6 +216,35 @@ def export_session_csv(request, session_id):
     return response
 
 
+def gallery(request):
+    visitor = VisitorIdentity.objects.filter(pk=request.visitor_id).first()
+    instance = visitor or VisitorIdentity(visitor_id=request.visitor_id)
+    if request.method == "POST":
+        retention_form = VisitorRetentionForm(request.POST, instance=instance)
+        if retention_form.is_valid():
+            retention_form.save()
+            messages.success(request, "Your media-retention preference was saved.")
+            return redirect("detection:gallery")
+    else:
+        retention_form = VisitorRetentionForm(instance=instance)
+
+    return render(
+        request,
+        "detection/gallery.html",
+        {
+            "screenshots": SavedScreenshot.objects.filter(
+                visitor_id=request.visitor_id,
+                user__isnull=True,
+            ).select_related("session"),
+            "recordings": SavedRecording.objects.filter(
+                visitor_id=request.visitor_id,
+                user__isnull=True,
+            ).select_related("session"),
+            "retention_form": retention_form,
+        },
+    )
+
+
 def private_media_response(file_object, content_type):
     response = FileResponse(file_object, content_type=content_type)
     response["Cache-Control"] = "private, no-store, max-age=0"
@@ -233,19 +253,17 @@ def private_media_response(file_object, content_type):
     return response
 
 
-@login_required
 @require_POST
 def delete_session(request, session_id):
     session = get_object_or_404(
-        DetectionSession,
-        user=request.user,
+        visitor_sessions(request.visitor_id),
         session_id=session_id,
     )
     if session.status == DetectionSession.Status.ACTIVE:
         messages.error(request, "Stop the live session before deleting it.")
         return redirect("detection:session_detail", session_id=session_id)
     session.delete()
-    messages.success(request, "Detection session and its saved media were deleted.")
+    messages.success(request, "Session and its saved media were deleted.")
     return redirect("detection:history")
 
 
@@ -253,9 +271,6 @@ def delete_session(request, session_id):
 async def webrtc_offer(request):
     if request.method != "POST":
         return HttpResponseNotAllowed(["POST"])
-    user = await request.auser()
-    if not user.is_authenticated:
-        return JsonResponse({"error": "Sign in to start detection."}, status=401)
     if len(request.body) > MAX_SIGNALING_BYTES:
         return JsonResponse({"error": "Signaling request is too large."}, status=413)
 
@@ -282,7 +297,8 @@ async def webrtc_offer(request):
             status=503,
         )
 
-    reservation = await reserve_session_slot(user.pk)
+    visitor_id = request.visitor_id
+    reservation = await reserve_session_slot(str(visitor_id))
     if reservation is None:
         return JsonResponse(
             {"error": "The server is at its live-session capacity."},
@@ -292,10 +308,14 @@ async def webrtc_offer(request):
     database_session = None
     try:
         processor = await asyncio.to_thread(VisionFrameProcessor)
+        visitor, _ = await sync_to_async(
+            VisitorIdentity.objects.get_or_create,
+            thread_sensitive=True,
+        )(visitor_id=visitor_id)
         database_session = await sync_to_async(
             DetectionSession.objects.create,
             thread_sensitive=True,
-        )(user=user)
+        )(visitor=visitor)
         peer = RTCPeerConnection(rtc_configuration)
     except (RuntimeError, OSError, cv2.error, DatabaseError):
         release_session_reservation(reservation)
@@ -321,7 +341,7 @@ async def webrtc_offer(request):
     session = WebRTCSession(
         database_session.pk,
         database_session.session_id,
-        user.pk,
+        str(visitor_id),
         peer,
         processor,
     )
@@ -409,13 +429,9 @@ async def close_if_still_disconnected(session):
 async def close_session(request, session_id):
     if request.method != "POST":
         return HttpResponseNotAllowed(["POST"])
-    user = await request.auser()
-    if not user.is_authenticated:
-        return JsonResponse({"error": "Sign in to manage this session."}, status=401)
     session = await sync_to_async(
         lambda: get_object_or_404(
-            DetectionSession,
-            user=user,
+            visitor_sessions(request.visitor_id),
             session_id=session_id,
         ),
         thread_sensitive=True,
@@ -440,19 +456,17 @@ async def close_session(request, session_id):
     return JsonResponse({"status": "closed"})
 
 
-@login_required
 @require_POST
 def upload_screenshot(request):
     form = ScreenshotUploadForm(request.POST, request.FILES)
     if not form.is_valid():
         return JsonResponse({"errors": form.errors.get_json_data()}, status=400)
     session = get_object_or_404(
-        DetectionSession,
-        user=request.user,
+        visitor_sessions(request.visitor_id),
         session_id=form.cleaned_data["session_id"],
     )
     screenshot = SavedScreenshot(
-        user=request.user,
+        visitor=session.visitor,
         session=session,
         image=form.cleaned_data["image"],
     )
@@ -467,19 +481,17 @@ def upload_screenshot(request):
     )
 
 
-@login_required
 @require_POST
 def upload_recording(request):
     form = RecordingUploadForm(request.POST, request.FILES)
     if not form.is_valid():
         return JsonResponse({"errors": form.errors.get_json_data()}, status=400)
     session = get_object_or_404(
-        DetectionSession,
-        user=request.user,
+        visitor_sessions(request.visitor_id),
         session_id=form.cleaned_data["session_id"],
     )
     recording = SavedRecording(
-        user=request.user,
+        visitor=session.visitor,
         session=session,
         video=form.cleaned_data["video"],
         duration_seconds=form.cleaned_data["duration_seconds"],
@@ -495,12 +507,12 @@ def upload_recording(request):
     )
 
 
-@login_required
 def screenshot_file(request, pk):
     screenshot = get_object_or_404(
-        SavedScreenshot.objects.select_related("user"),
+        SavedScreenshot.objects.select_related("visitor"),
         pk=pk,
-        user=request.user,
+        visitor_id=request.visitor_id,
+        user__isnull=True,
     )
     return private_media_response(
         screenshot.image.open("rb"),
@@ -510,12 +522,12 @@ def screenshot_file(request, pk):
     )
 
 
-@login_required
 def recording_file(request, pk):
     recording = get_object_or_404(
-        SavedRecording.objects.select_related("user"),
+        SavedRecording.objects.select_related("visitor"),
         pk=pk,
-        user=request.user,
+        visitor_id=request.visitor_id,
+        user__isnull=True,
     )
     response = private_media_response(
         recording.video.open("rb"),
@@ -529,10 +541,14 @@ def recording_file(request, pk):
     return response
 
 
-@login_required
 @require_POST
 def delete_screenshot(request, pk):
-    screenshot = get_object_or_404(SavedScreenshot, pk=pk, user=request.user)
+    screenshot = get_object_or_404(
+        SavedScreenshot,
+        pk=pk,
+        visitor_id=request.visitor_id,
+        user__isnull=True,
+    )
     session_id = screenshot.session.session_id
     screenshot.image.delete(save=False)
     screenshot.delete()
@@ -540,10 +556,14 @@ def delete_screenshot(request, pk):
     return redirect("detection:session_detail", session_id=session_id)
 
 
-@login_required
 @require_POST
 def delete_recording(request, pk):
-    recording = get_object_or_404(SavedRecording, pk=pk, user=request.user)
+    recording = get_object_or_404(
+        SavedRecording,
+        pk=pk,
+        visitor_id=request.visitor_id,
+        user__isnull=True,
+    )
     recording.video.delete(save=False)
     session_id = recording.session.session_id
     recording.delete()

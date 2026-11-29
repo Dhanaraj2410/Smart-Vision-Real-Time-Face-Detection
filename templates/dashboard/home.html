@@ -4,31 +4,31 @@
 <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
   <div>
     <p class="text-uppercase small fw-semibold text-primary mb-1">Workspace</p>
-    <h1 class="h2 mb-1">Welcome, {{ user.username }}</h1>
-    <p class="text-secondary mb-0">Your private computer-vision activity at a glance.</p>
+    <h1 class="h2 mb-1">Your activity</h1>
+    <p class="text-secondary mb-0">Session analytics stored for this browser.</p>
   </div>
   <a class="btn btn-primary" href="{% url 'detection:live' %}">Start a detection session</a>
 </div>
 <form class="card card-body mb-4" method="get">
   <div class="row g-2 align-items-end">
     <div class="col-sm-4">
-      <label class="form-label" for="dateFrom">From</label>
-      <input class="form-control" id="dateFrom" type="date" name="from" value="{{ date_from|date:'Y-m-d' }}">
+      <label class="form-label" for="{{ filter_form.start_date.id_for_label }}">From</label>
+      {{ filter_form.start_date }}
     </div>
     <div class="col-sm-4">
-      <label class="form-label" for="dateTo">To</label>
-      <input class="form-control" id="dateTo" type="date" name="to" value="{{ date_to|date:'Y-m-d' }}">
+      <label class="form-label" for="{{ filter_form.end_date.id_for_label }}">Through</label>
+      {{ filter_form.end_date }}
     </div>
     <div class="col-sm-4"><button class="btn btn-outline-primary" type="submit">Apply date filter</button></div>
   </div>
 </form>
 <div class="row g-3 mb-4">
-  <div class="col-md-4"><div class="metric-card card"><div class="card-body"><div class="metric-value">{{ session_count }}</div><div class="text-secondary">Detection sessions</div></div></div></div>
-  <div class="col-md-4"><div class="metric-card card"><div class="card-body"><div class="metric-value">{{ total_faces|default:0 }}</div><div class="text-secondary">Faces detected</div></div></div></div>
-  <div class="col-md-4"><div class="metric-card card"><div class="card-body"><div class="metric-value">{{ average_fps|default:0|floatformat:1 }}</div><div class="text-secondary">Average FPS</div></div></div></div>
-  <div class="col-md-4"><div class="metric-card card"><div class="card-body"><div class="metric-value">{{ max_faces|default:0 }}</div><div class="text-secondary">Maximum faces in a session</div></div></div></div>
-  <div class="col-md-4"><div class="metric-card card"><div class="card-body"><div class="metric-value">{{ eye_frames|default:0 }}</div><div class="text-secondary">Frames with eye detections</div></div></div></div>
-  <div class="col-md-4"><div class="metric-card card"><div class="card-body"><div class="metric-value">{{ smile_frames|default:0 }}</div><div class="text-secondary">Frames with smile-pattern detections</div></div></div></div>
+  <div class="col-6 col-lg-4"><div class="card h-100"><div class="card-body"><div class="metric-value">{{ session_count }}</div><div class="text-secondary">Detection sessions</div></div></div></div>
+  <div class="col-6 col-lg-4"><div class="card h-100"><div class="card-body"><div class="metric-value">{{ total_faces }}</div><div class="text-secondary">Face detections</div></div></div></div>
+  <div class="col-6 col-lg-4"><div class="card h-100"><div class="card-body"><div class="metric-value">{{ average_fps|floatformat:1 }}</div><div class="text-secondary">Average FPS</div></div></div></div>
+  <div class="col-6 col-lg-4"><div class="card h-100"><div class="card-body"><div class="metric-value">{{ screenshot_count }}</div><div class="text-secondary">Screenshots saved</div></div></div></div>
+  <div class="col-6 col-lg-4"><div class="card h-100"><div class="card-body"><div class="metric-value">{{ recording_count }}</div><div class="text-secondary">Recordings saved</div></div></div></div>
+  <div class="col-6 col-lg-4"><div class="card h-100"><div class="card-body"><div class="metric-value">{{ max_faces }}</div><div class="text-secondary">Maximum faces per frame</div></div></div></div>
 </div>
 <section class="card mb-4">
   <div class="card-header bg-white"><h2 class="h5 mb-0">Detection activity</h2></div>
@@ -93,17 +93,27 @@
   const activity = JSON.parse(document.getElementById("activity-data").textContent);
   const chartCanvas = document.getElementById("activityChart");
   if (activity.length && window.Chart) {
+    const darkMode = document.documentElement.dataset.theme === "dark";
+    const textColor = darkMode ? "#afbec8" : "#607481";
     new Chart(chartCanvas, {
       type: "line",
       data: {
         labels: activity.map((item) => item.date),
         datasets: [
-          { label: "Faces", data: activity.map((item) => item.faces), borderColor: "#176b87" },
-          { label: "Eyes", data: activity.map((item) => item.eyes), borderColor: "#29a879" },
-          { label: "Smiles", data: activity.map((item) => item.smiles), borderColor: "#d76b58" },
+          { label: "Faces", data: activity.map((item) => item.faces), borderColor: "#176b87", tension: 0.25 },
+          { label: "Eyes", data: activity.map((item) => item.eyes), borderColor: "#29a879", tension: 0.25 },
+          { label: "Smile patterns", data: activity.map((item) => item.smiles), borderColor: "#d76b58", tension: 0.25 },
         ],
       },
-      options: { responsive: true, maintainAspectRatio: true },
+      options: {
+        responsive: true,
+        maintainAspectRatio: true,
+        plugins: { legend: { labels: { color: textColor } } },
+        scales: {
+          x: { ticks: { color: textColor }, grid: { color: darkMode ? "#344651" : "#e4ebef" } },
+          y: { beginAtZero: true, ticks: { color: textColor }, grid: { color: darkMode ? "#344651" : "#e4ebef" } },
+        },
+      },
     });
   } else {
     chartCanvas.replaceWith(Object.assign(document.createElement("p"), {

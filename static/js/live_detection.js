@@ -16,6 +16,7 @@
     document.getElementById("liveConfig").dataset.maxRecordingBytes
   );
   const settingsControls = {
+    faces_enabled: document.getElementById("facesEnabled"),
     eyes_enabled: document.getElementById("eyesEnabled"),
     smiles_enabled: document.getElementById("smilesEnabled"),
     privacy_enabled: document.getElementById("privacyEnabled"),
@@ -59,7 +60,16 @@
       throw new Error("The server returned an invalid response.");
     }
     if (!response.ok) {
-      throw new Error(data.error || "The request could not be completed.");
+      const validationMessage = data.errors
+        ? Object.values(data.errors)
+          .flat()
+          .map((error) => error.message)
+          .filter(Boolean)
+          .join(" ")
+        : "";
+      throw new Error(
+        data.error || validationMessage || "The request could not be completed."
+      );
     }
     return data;
   }
@@ -116,6 +126,16 @@
   }
 
   async function startCamera() {
+    if (
+      !navigator.mediaDevices?.getUserMedia ||
+      !window.RTCPeerConnection
+    ) {
+      showMessage(
+        "This browser does not support camera streaming. Try a current version of Chrome, Edge, Firefox, or Safari.",
+        "warning"
+      );
+      return;
+    }
     if (
       !window.isSecureContext &&
       !["localhost", "127.0.0.1", "::1"].includes(location.hostname)
@@ -201,7 +221,9 @@
           ? "No camera was found on this device."
           : error.name === "NotReadableError"
             ? "The camera is busy in another application."
-            : error.message;
+            : error instanceof TypeError
+              ? "Could not reach Smart Vision. Check your connection and try again."
+              : error.message;
       showMessage(message, "danger");
       await stopCamera();
     }
@@ -215,11 +237,14 @@
     sessionId = null;
     if (oldSessionId) {
       try {
-        await fetch(`/detect/api/sessions/${oldSessionId}/close/`, {
+        const response = await fetch(`/detect/api/sessions/${oldSessionId}/close/`, {
           method: "POST",
           credentials: "same-origin",
           headers: { "X-CSRFToken": csrfToken },
         });
+        if (!response.ok) {
+          showMessage("The session could not be closed cleanly; the server will clean it up.", "warning");
+        }
       } catch {
         showMessage("The session close request failed; the server will clean it up.", "warning");
       }
@@ -254,7 +279,12 @@
     }
     canvas.width = video.videoWidth;
     canvas.height = video.videoHeight;
-    canvas.getContext("2d").drawImage(video, 0, 0);
+    const context = canvas.getContext("2d");
+    if (!context) {
+      showMessage("This browser could not prepare the screenshot.", "danger");
+      return;
+    }
+    context.drawImage(video, 0, 0);
     const blob = await new Promise((resolve) =>
       canvas.toBlob(resolve, "image/jpeg", 0.9)
     );
@@ -313,10 +343,19 @@
       showMessage("This browser does not support video recording.", "danger");
       return;
     }
-    recorder = new MediaRecorder(
-      new MediaStream(videoTracks),
-      { mimeType: selectedType[0] }
-    );
+    try {
+      recorder = new MediaRecorder(
+        new MediaStream(videoTracks),
+        { mimeType: selectedType[0] }
+      );
+    } catch {
+      showMessage(
+        "This browser could not start video recording.",
+        "danger"
+      );
+      recorder = null;
+      return;
+    }
     recorder.ondataavailable = (event) => {
       if (!event.data.size) {
         return;
@@ -329,7 +368,16 @@
       }
       recordingChunks.push(event.data);
     };
-    recorder.start(1000);
+    recorder.onerror = () => {
+      showMessage("The browser reported a video recording error.", "danger");
+    };
+    try {
+      recorder.start(1000);
+    } catch {
+      showMessage("This browser could not start video recording.", "danger");
+      recorder = null;
+      return;
+    }
     recordingButton.textContent = "Stop recording";
     recordingButton.classList.replace("btn-outline-danger", "btn-danger");
     setStatus("Recording", "danger");

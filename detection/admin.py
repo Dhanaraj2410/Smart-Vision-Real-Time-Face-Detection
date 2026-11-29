@@ -5,6 +5,7 @@ from .models import (
     DetectionSession,
     SavedRecording,
     SavedScreenshot,
+    VisitorIdentity,
 )
 
 
@@ -20,6 +21,7 @@ class DetectionSessionAdmin(admin.ModelAdmin):
     list_display = (
         "session_id",
         "user",
+        "visitor",
         "started_at",
         "status",
         "total_frames",
@@ -28,7 +30,12 @@ class DetectionSessionAdmin(admin.ModelAdmin):
     )
     list_filter = ("status", "started_at")
     date_hierarchy = "started_at"
-    search_fields = ("session_id", "user__username", "user__email")
+    search_fields = (
+        "session_id",
+        "user__username",
+        "user__email",
+        "visitor__visitor_id__exact",
+    )
     readonly_fields = (
         "session_id",
         "started_at",
@@ -43,6 +50,14 @@ class DetectionSessionAdmin(admin.ModelAdmin):
     inlines = (DetectionRecordInline,)
 
 
+@admin.register(VisitorIdentity)
+class VisitorIdentityAdmin(admin.ModelAdmin):
+    list_display = ("visitor_id", "media_retention_days", "created_at")
+    list_filter = ("media_retention_days", "created_at")
+    search_fields = ("visitor_id__exact",)
+    readonly_fields = ("visitor_id", "created_at", "updated_at")
+
+
 @admin.register(DetectionRecord)
 class DetectionRecordAdmin(admin.ModelAdmin):
     list_display = (
@@ -54,22 +69,41 @@ class DetectionRecordAdmin(admin.ModelAdmin):
     )
     list_filter = ("timestamp",)
     date_hierarchy = "timestamp"
-    search_fields = ("session__session_id", "session__user__username")
+    search_fields = (
+        "session__session_id",
+        "session__user__username",
+        "session__visitor__visitor_id__exact",
+    )
 
 
 @admin.register(SavedScreenshot)
 class SavedScreenshotAdmin(admin.ModelAdmin):
-    list_display = ("id", "user", "session", "created_at")
+    list_display = ("id", "user", "visitor", "session", "created_at")
     list_filter = ("created_at",)
     date_hierarchy = "created_at"
-    search_fields = ("user__username", "session__session_id")
+    search_fields = (
+        "user__username",
+        "visitor__visitor_id__exact",
+        "session__session_id",
+    )
     readonly_fields = ("created_at",)
 
 
 @admin.register(SavedRecording)
 class SavedRecordingAdmin(admin.ModelAdmin):
-    list_display = ("id", "user", "session", "duration_seconds", "created_at")
+    list_display = (
+        "id",
+        "user",
+        "visitor",
+        "session",
+        "duration_seconds",
+        "created_at",
+    )
     list_filter = ("created_at",)
     date_hierarchy = "created_at"
-    search_fields = ("user__username", "session__session_id")
+    search_fields = (
+        "user__username",
+        "visitor__visitor_id__exact",
+        "session__session_id",
+    )
     readonly_fields = ("created_at",)

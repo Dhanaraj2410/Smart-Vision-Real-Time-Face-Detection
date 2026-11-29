@@ -14,7 +14,14 @@ class VisionFrameProcessor:
         self.tracker = CentroidTracker()
         self.fps = 0.0
 
-    def process(self, frame, eyes_enabled, smiles_enabled, privacy_enabled):
+    def process(
+        self,
+        frame,
+        faces_enabled,
+        eyes_enabled,
+        smiles_enabled,
+        privacy_enabled,
+    ):
         frame_height, frame_width = frame.shape[:2]
         scale = min(1.0, 1280 / frame_width, 720 / frame_height)
         if scale < 1:
@@ -24,10 +31,14 @@ class VisionFrameProcessor:
                 interpolation=cv2.INTER_AREA,
             )
         started = time.perf_counter()
-        results = self.detector.analyze(
-            frame,
-            detect_eyes=eyes_enabled,
-            detect_smiles=smiles_enabled,
+        results = (
+            self.detector.analyze(
+                frame,
+                detect_eyes=eyes_enabled,
+                detect_smiles=smiles_enabled,
+            )
+            if faces_enabled
+            else []
         )
         face_ids = self.tracker.update([item["box"] for item in results])
         rendered = frame.copy()

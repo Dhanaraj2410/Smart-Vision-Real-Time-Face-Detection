@@ -44,9 +44,19 @@ def validate_recording(upload):
 
 def screenshot_upload_to(instance, filename):
     suffix = Path(filename).suffix.lower()
-    return f"screenshots/{instance.user_id}/{uuid.uuid4().hex}{suffix}"
+    owner = (
+        f"users/{instance.user_id}"
+        if instance.user_id
+        else f"visitors/{instance.visitor_id}"
+    )
+    return f"screenshots/{owner}/{uuid.uuid4().hex}{suffix}"
 
 
 def recording_upload_to(instance, filename):
     suffix = Path(filename).suffix.lower()
-    return f"recordings/{instance.user_id}/{uuid.uuid4().hex}{suffix}"
+    owner = (
+        f"users/{instance.user_id}"
+        if instance.user_id
+        else f"visitors/{instance.visitor_id}"
+    )
+    return f"recordings/{owner}/{uuid.uuid4().hex}{suffix}"
