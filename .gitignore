@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+.pytest_cache/
+.coverage
+outputs/screenshots/*
+outputs/recordings/*
+outputs/logs/*
+!outputs/screenshots/.gitkeep
+!outputs/recordings/.gitkeep
+!outputs/logs/.gitkeep
+.DS_Store
