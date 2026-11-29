@@ -144,6 +144,37 @@ class DetectionDataTests(TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn("end_date", response.context["filter_form"].errors)
 
+    def test_history_paginates_owner_scoped_filtered_sessions(self):
+        DetectionSession.objects.bulk_create(
+            [
+                DetectionSession(
+                    user=self.owner,
+                    status=DetectionSession.Status.COMPLETED,
+                )
+                for _ in range(25)
+            ]
+        )
+        self.client.force_login(self.owner)
+
+        first_page = self.client.get(
+            reverse("detection:history"),
+            {"status": DetectionSession.Status.COMPLETED, "page": 1},
+        )
+        second_page = self.client.get(
+            reverse("detection:history"),
+            {"status": DetectionSession.Status.COMPLETED, "page": 2},
+        )
+
+        self.assertEqual(first_page.context["page_obj"].paginator.count, 26)
+        self.assertEqual(len(first_page.context["sessions"]), 25)
+        self.assertEqual(second_page.context["page_obj"].number, 2)
+        self.assertEqual(len(second_page.context["sessions"]), 1)
+        self.assertEqual(
+            second_page.context["sessions"][0].user_id,
+            self.owner.pk,
+        )
+        self.assertContains(first_page, "status=completed&amp;page=2")
+
     def test_session_detail_does_not_disclose_another_users_session(self):
         self.client.force_login(self.owner)
 

@@ -12,6 +12,7 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ImproperlyConfigured, ValidationError
+from django.core.paginator import Paginator
 from django.db import DatabaseError
 from django.db.models import Avg, Count, Sum
 from django.http import (
@@ -43,6 +44,7 @@ from .streaming import (
 
 logger = logging.getLogger(__name__)
 MAX_SIGNALING_BYTES = 1024 * 1024
+SESSION_HISTORY_PAGE_SIZE = 25
 
 
 @login_required
@@ -88,11 +90,15 @@ def history(request):
         face_detections=Sum("total_face_detections"),
         average_fps=Avg("average_fps"),
     )
+    page_obj = Paginator(sessions, SESSION_HISTORY_PAGE_SIZE).get_page(
+        request.GET.get("page")
+    )
     return render(
         request,
         "detection/history.html",
         {
-            "sessions": sessions,
+            "sessions": page_obj.object_list,
+            "page_obj": page_obj,
             "filter_form": filter_form,
             "range_summary": {
                 "session_count": totals["session_count"],
