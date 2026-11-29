@@ -100,6 +100,50 @@ class DetectionDataTests(TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertFalse(response.context["sessions"].exists())
 
+    def test_history_date_range_summarizes_only_matching_owner_sessions(self):
+        old_session = DetectionSession.objects.create(
+            user=self.owner,
+            total_face_detections=100,
+            average_fps=5.0,
+        )
+        DetectionSession.objects.filter(pk=old_session.pk).update(
+            started_at=timezone.now() - timedelta(days=8)
+        )
+        today = timezone.localdate()
+        self.client.force_login(self.owner)
+
+        response = self.client.get(
+            reverse("detection:history"),
+            {
+                "start_date": (today - timedelta(days=3)).isoformat(),
+                "end_date": today.isoformat(),
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["range_summary"]["session_count"], 1)
+        self.assertEqual(response.context["range_summary"]["face_detections"], 3)
+        self.assertEqual(response.context["range_summary"]["average_fps"], 20.0)
+        self.assertEqual(
+            list(response.context["sessions"].values_list("pk", flat=True)),
+            [self.session.pk],
+        )
+
+    def test_history_rejects_invalid_date_ranges(self):
+        self.client.force_login(self.owner)
+        today = timezone.localdate()
+
+        response = self.client.get(
+            reverse("detection:history"),
+            {
+                "start_date": today.isoformat(),
+                "end_date": (today - timedelta(days=1)).isoformat(),
+            },
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("end_date", response.context["filter_form"].errors)
+
     def test_session_detail_does_not_disclose_another_users_session(self):
         self.client.force_login(self.owner)
 

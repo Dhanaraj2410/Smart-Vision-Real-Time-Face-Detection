@@ -13,6 +13,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.db import DatabaseError
+from django.db.models import Avg, Count, Sum
 from django.http import (
     FileResponse,
     HttpResponse,
@@ -76,10 +77,29 @@ def history(request):
     status = filter_form.cleaned_data["status"]
     if status:
         sessions = sessions.filter(status=status)
+    start_date = filter_form.cleaned_data["start_date"]
+    end_date = filter_form.cleaned_data["end_date"]
+    if start_date:
+        sessions = sessions.filter(started_at__date__gte=start_date)
+    if end_date:
+        sessions = sessions.filter(started_at__date__lte=end_date)
+    totals = sessions.aggregate(
+        session_count=Count("pk"),
+        face_detections=Sum("total_face_detections"),
+        average_fps=Avg("average_fps"),
+    )
     return render(
         request,
         "detection/history.html",
-        {"sessions": sessions, "filter_form": filter_form},
+        {
+            "sessions": sessions,
+            "filter_form": filter_form,
+            "range_summary": {
+                "session_count": totals["session_count"],
+                "face_detections": totals["face_detections"] or 0,
+                "average_fps": totals["average_fps"] or 0,
+            },
+        },
     )
 
 
