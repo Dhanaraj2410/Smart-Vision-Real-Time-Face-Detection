@@ -498,7 +498,10 @@ class ExpiredMediaCleanupTests(TestCase):
 
         call_command("cleanup_expired_media", stdout=output)
 
-        self.assertIn("Would delete 1 screenshot(s) and 1 recording(s)", output.getvalue())
+        self.assertIn(
+            "Would delete 1 screenshot(s) and 1 recording(s)",
+            output.getvalue(),
+        )
         self.assertTrue(SavedScreenshot.objects.filter(pk=self.screenshot.pk).exists())
         self.assertTrue(SavedRecording.objects.filter(pk=self.recording.pk).exists())
 
@@ -536,6 +539,37 @@ class ExpiredMediaCleanupTests(TestCase):
         )
         self.assertTrue(DetectionSession.objects.filter(pk=self.session.pk).exists())
         self.assertFalse(expired_storage.exists(expired_name))
+
+    def test_user_id_option_never_removes_another_users_expired_media(self):
+        other_user = User.objects.create_user(
+            username="other-retention",
+            email="other-retention@example.com",
+            password="SecurePass!2345",
+        )
+        other_user.profile.media_retention_days = 30
+        other_user.profile.save(update_fields=["media_retention_days"])
+        other_session = DetectionSession.objects.create(
+            user=other_user,
+            status=DetectionSession.Status.COMPLETED,
+        )
+        other_screenshot = self._screenshot(other_session)
+        SavedScreenshot.objects.filter(pk=other_screenshot.pk).update(
+            created_at=timezone.now() - timedelta(days=31)
+        )
+
+        call_command(
+            "cleanup_expired_media",
+            user_id=self.user.pk,
+            execute=True,
+            stdout=StringIO(),
+        )
+
+        self.assertFalse(
+            SavedScreenshot.objects.filter(pk=self.screenshot.pk).exists()
+        )
+        self.assertTrue(
+            SavedScreenshot.objects.filter(pk=other_screenshot.pk).exists()
+        )
 
     def _screenshot(self, session):
         buffer = BytesIO()

@@ -21,7 +21,10 @@ class Migration(migrations.Migration):
                     (365, "365 days"),
                 ],
                 default=0,
-                help_text="Automatic cleanup removes old screenshots and recordings only. Session analytics are retained.",
+                help_text=(
+                    "Automatic cleanup removes old screenshots and recordings "
+                    "only. Session analytics are retained."
+                ),
             ),
         ),
     ]
