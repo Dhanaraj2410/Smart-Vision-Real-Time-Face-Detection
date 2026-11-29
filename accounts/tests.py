@@ -108,12 +108,39 @@ class AccountViewTests(TestCase):
 
         response = self.client.post(
             reverse("accounts:profile"),
-            {"username": "profile-user", "email": "AFTER@EXAMPLE.COM"},
+            {
+                "username": "profile-user",
+                "email": "AFTER@EXAMPLE.COM",
+                "media_retention_days": "30",
+            },
         )
 
         self.assertRedirects(response, reverse("accounts:profile"))
         user.refresh_from_db()
         self.assertEqual(user.email, "after@example.com")
+        self.assertEqual(user.profile.media_retention_days, 30)
+
+    def test_profile_rejects_unsupported_media_retention_period(self):
+        user = User.objects.create_user(
+            username="retention-user",
+            email="retention@example.com",
+            password="SecurePass!2345",
+        )
+        self.client.force_login(user)
+
+        response = self.client.post(
+            reverse("accounts:profile"),
+            {
+                "username": "retention-user",
+                "email": "retention@example.com",
+                "media_retention_days": "7",
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Select a valid choice")
+        user.profile.refresh_from_db()
+        self.assertEqual(user.profile.media_retention_days, 0)
 
     def test_registration_rejects_case_insensitive_duplicate_email(self):
         User.objects.create_user(

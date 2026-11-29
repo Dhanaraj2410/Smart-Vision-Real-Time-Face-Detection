@@ -6,7 +6,7 @@
     <div class="card shadow-sm">
       <div class="card-body p-4">
         <h1 class="h3">Your profile</h1>
-        <p class="text-secondary">Manage your account details and profile image.</p>
+        <p class="text-secondary">Manage your account, profile image, and saved-media retention.</p>
         <form method="post" enctype="multipart/form-data">
           {% csrf_token %}
           {% include "accounts/form.html" with form=user_form %}

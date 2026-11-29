@@ -40,4 +40,4 @@ class UserUpdateForm(forms.ModelForm):
 class ProfileUpdateForm(forms.ModelForm):
     class Meta:
         model = UserProfile
-        fields = ("profile_image",)
+        fields = ("profile_image", "media_retention_days")
