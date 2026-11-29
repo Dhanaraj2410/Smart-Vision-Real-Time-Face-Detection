@@ -18,7 +18,7 @@ from django.test import AsyncClient, TestCase, TransactionTestCase, override_set
 from django.urls import reverse
 from django.utils import timezone
 
-from .models import DetectionSession, SavedScreenshot
+from .models import DetectionSession, SavedRecording, SavedScreenshot
 from .processing import VisionFrameProcessor
 from .streaming import (
     SessionMetrics,
@@ -415,6 +415,100 @@ class ScreenshotUploadTests(TestCase):
         )
 
         self.assertFalse(form.is_valid())
+
+
+class ExpiredMediaCleanupTests(TestCase):
+    def setUp(self):
+        self.temp_media = tempfile.TemporaryDirectory()
+        self.media_settings = override_settings(MEDIA_ROOT=self.temp_media.name)
+        self.media_settings.enable()
+        self.user = User.objects.create_user(
+            username="retention-owner",
+            email="retention-owner@example.com",
+            password="SecurePass!2345",
+        )
+        self.user.profile.media_retention_days = 30
+        self.user.profile.save(update_fields=["media_retention_days"])
+        self.session = DetectionSession.objects.create(
+            user=self.user,
+            status=DetectionSession.Status.COMPLETED,
+        )
+        self.active_session = DetectionSession.objects.create(
+            user=self.user,
+            status=DetectionSession.Status.ACTIVE,
+        )
+        self.screenshot = self._screenshot(self.session)
+        self.recording = SavedRecording.objects.create(
+            user=self.user,
+            session=self.session,
+            video=SimpleUploadedFile("clip.webm", b"video"),
+            duration_seconds=3,
+        )
+        self.active_screenshot = self._screenshot(self.active_session)
+        old_date = timezone.now() - timedelta(days=31)
+        SavedScreenshot.objects.filter(
+            pk__in=(self.screenshot.pk, self.active_screenshot.pk)
+        ).update(created_at=old_date)
+        SavedRecording.objects.filter(pk=self.recording.pk).update(
+            created_at=old_date
+        )
+
+    def tearDown(self):
+        self.media_settings.disable()
+        self.temp_media.cleanup()
+
+    def test_cleanup_defaults_to_a_non_destructive_dry_run(self):
+        output = StringIO()
+
+        call_command("cleanup_expired_media", stdout=output)
+
+        self.assertIn("Would delete 1 screenshot(s) and 1 recording(s)", output.getvalue())
+        self.assertTrue(SavedScreenshot.objects.filter(pk=self.screenshot.pk).exists())
+        self.assertTrue(SavedRecording.objects.filter(pk=self.recording.pk).exists())
+
+    def test_execute_removes_expired_media_but_keeps_active_and_manual_media(self):
+        manual_user = User.objects.create_user(
+            username="manual-retention",
+            email="manual-retention@example.com",
+            password="SecurePass!2345",
+        )
+        manual_session = DetectionSession.objects.create(
+            user=manual_user,
+            status=DetectionSession.Status.COMPLETED,
+        )
+        manual_screenshot = self._screenshot(manual_session)
+        SavedScreenshot.objects.filter(pk=manual_screenshot.pk).update(
+            created_at=timezone.now() - timedelta(days=400)
+        )
+        expired_storage = self.screenshot.image.storage
+        expired_name = self.screenshot.image.name
+        output = StringIO()
+
+        call_command("cleanup_expired_media", execute=True, stdout=output)
+
+        self.assertFalse(
+            SavedScreenshot.objects.filter(pk=self.screenshot.pk).exists()
+        )
+        self.assertFalse(
+            SavedRecording.objects.filter(pk=self.recording.pk).exists()
+        )
+        self.assertTrue(
+            SavedScreenshot.objects.filter(pk=self.active_screenshot.pk).exists()
+        )
+        self.assertTrue(
+            SavedScreenshot.objects.filter(pk=manual_screenshot.pk).exists()
+        )
+        self.assertTrue(DetectionSession.objects.filter(pk=self.session.pk).exists())
+        self.assertFalse(expired_storage.exists(expired_name))
+
+    def _screenshot(self, session):
+        buffer = BytesIO()
+        Image.new("RGB", (8, 8), color="purple").save(buffer, format="JPEG")
+        return SavedScreenshot.objects.create(
+            user=session.user,
+            session=session,
+            image=SimpleUploadedFile("capture.jpg", buffer.getvalue()),
+        )
 
 
 class VideoProcessingTests(TestCase):
