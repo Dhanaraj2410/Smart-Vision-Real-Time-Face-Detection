@@ -1,13 +1,79 @@
+from datetime import timedelta
+
 from django.core import mail
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
-from django.test import override_settings
 
 User = get_user_model()
 
 
 class AccountViewTests(TestCase):
+    @override_settings(
+        AXES_FAILURE_LIMIT=2,
+        AXES_COOLOFF_TIME=timedelta(minutes=15),
+    )
+    def test_login_is_blocked_after_configured_failed_attempts(self):
+        User.objects.create_user(
+            username="throttled-user",
+            email="throttled@example.com",
+            password="SecurePass!2345",
+        )
+        login_url = reverse("accounts:login")
+
+        first_failure = self.client.post(
+            login_url,
+            {"username": "throttled-user", "password": "wrong-password"},
+            REMOTE_ADDR="192.0.2.10",
+        )
+        self.assertEqual(first_failure.status_code, 200)
+        lockout_response = self.client.post(
+            login_url,
+            {"username": "throttled-user", "password": "wrong-password"},
+            REMOTE_ADDR="192.0.2.10",
+        )
+        self.assertEqual(lockout_response.status_code, 429)
+
+        blocked = self.client.post(
+            login_url,
+            {"username": "throttled-user", "password": "SecurePass!2345"},
+            REMOTE_ADDR="192.0.2.10",
+        )
+
+        self.assertEqual(blocked.status_code, 429)
+
+    @override_settings(
+        AXES_FAILURE_LIMIT=2,
+        AXES_COOLOFF_TIME=timedelta(minutes=15),
+    )
+    def test_successful_login_resets_failed_attempts(self):
+        User.objects.create_user(
+            username="reset-throttle",
+            email="reset-throttle@example.com",
+            password="SecurePass!2345",
+        )
+        login_url = reverse("accounts:login")
+        self.client.post(
+            login_url,
+            {"username": "reset-throttle", "password": "wrong-password"},
+            REMOTE_ADDR="192.0.2.11",
+        )
+
+        successful = self.client.post(
+            login_url,
+            {"username": "reset-throttle", "password": "SecurePass!2345"},
+            REMOTE_ADDR="192.0.2.11",
+        )
+
+        self.assertRedirects(successful, reverse("dashboard:home"))
+        self.client.logout()
+        another_failure = self.client.post(
+            login_url,
+            {"username": "reset-throttle", "password": "wrong-password"},
+            REMOTE_ADDR="192.0.2.11",
+        )
+        self.assertEqual(another_failure.status_code, 200)
+
     def test_registration_creates_profile_and_signs_user_in(self):
         response = self.client.post(
             reverse("accounts:register"),
