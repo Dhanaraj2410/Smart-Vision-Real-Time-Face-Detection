@@ -23,7 +23,11 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.csrf import csrf_protect
 from django.views.decorators.http import require_POST
 
-from .forms import RecordingUploadForm, ScreenshotUploadForm
+from .forms import (
+    RecordingUploadForm,
+    ScreenshotUploadForm,
+    SessionHistoryFilterForm,
+)
 from .ice import new_ice_configuration
 from .models import DetectionSession, SavedRecording, SavedScreenshot
 from .processing import VisionFrameProcessor
@@ -55,11 +59,28 @@ def live(request):
 
 @login_required
 def history(request):
-    sessions = DetectionSession.objects.filter(user=request.user).prefetch_related(
-        "screenshots",
-        "recordings",
+    filter_form = SessionHistoryFilterForm(request.GET)
+    if not filter_form.is_valid():
+        response = render(
+            request,
+            "detection/history.html",
+            {
+                "sessions": DetectionSession.objects.none(),
+                "filter_form": filter_form,
+            },
+        )
+        response.status_code = 400
+        return response
+
+    sessions = DetectionSession.objects.filter(user=request.user)
+    status = filter_form.cleaned_data["status"]
+    if status:
+        sessions = sessions.filter(status=status)
+    return render(
+        request,
+        "detection/history.html",
+        {"sessions": sessions, "filter_form": filter_form},
     )
-    return render(request, "detection/history.html", {"sessions": sessions})
 
 
 @login_required

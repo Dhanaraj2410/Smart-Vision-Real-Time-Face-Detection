@@ -1,7 +1,16 @@
 from django import forms
 from django.conf import settings
 
+from .models import DetectionSession
 from .validators import validate_recording
+
+
+class SessionHistoryFilterForm(forms.Form):
+    status = forms.ChoiceField(
+        required=False,
+        choices=[("", "All statuses"), *DetectionSession.Status.choices],
+        widget=forms.Select(attrs={"class": "form-select"}),
+    )
 
 
 class ScreenshotUploadForm(forms.Form):

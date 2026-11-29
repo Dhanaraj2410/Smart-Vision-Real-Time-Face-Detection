@@ -67,6 +67,39 @@ class DetectionDataTests(TestCase):
         self.assertEqual(response.context["session_count"], 1)
         self.assertEqual(response.context["total_faces"], 3)
 
+    def test_history_status_filter_is_scoped_to_the_signed_in_user(self):
+        active = DetectionSession.objects.create(
+            user=self.owner,
+            status=DetectionSession.Status.ACTIVE,
+        )
+        DetectionSession.objects.create(
+            user=self.other_user,
+            status=DetectionSession.Status.ACTIVE,
+        )
+        self.client.force_login(self.owner)
+
+        response = self.client.get(
+            reverse("detection:history"),
+            {"status": DetectionSession.Status.ACTIVE},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            list(response.context["sessions"].values_list("pk", flat=True)),
+            [active.pk],
+        )
+
+    def test_history_rejects_an_unknown_status_filter(self):
+        self.client.force_login(self.owner)
+
+        response = self.client.get(
+            reverse("detection:history"),
+            {"status": "suspended"},
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(response.context["sessions"].exists())
+
     def test_session_detail_does_not_disclose_another_users_session(self):
         self.client.force_login(self.owner)
 

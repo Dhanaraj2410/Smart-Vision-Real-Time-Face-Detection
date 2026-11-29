@@ -5,6 +5,17 @@
   <div><h1 class="h2 mb-1">Session history</h1><p class="text-secondary mb-0">Only your own sessions are shown.</p></div>
   <a class="btn btn-primary" href="{% url 'detection:live' %}">New session</a>
 </div>
+<form class="card card-body mb-3" method="get" aria-label="Filter session history">
+  <div class="row g-2 align-items-end">
+    <div class="col-sm-5 col-md-4">
+      <label class="form-label" for="{{ filter_form.status.id_for_label }}">Status</label>
+      {{ filter_form.status }}
+      {% for error in filter_form.status.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}
+    </div>
+    <div class="col-auto"><button class="btn btn-outline-primary" type="submit">Apply filter</button></div>
+    <div class="col-auto"><a class="btn btn-link" href="{% url 'detection:history' %}">Clear</a></div>
+  </div>
+</form>
 <div class="card"><div class="table-responsive">
   <table class="table align-middle mb-0"><thead><tr><th>Started</th><th>Status</th><th>Frames</th><th>Faces</th><th>Eye frames</th><th>Smile frames</th><th></th></tr></thead>
   <tbody>{% for session in sessions %}
