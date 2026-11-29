@@ -19,6 +19,17 @@ class SessionHistoryFilterForm(forms.Form):
         choices=[("", "All statuses"), *DetectionSession.Status.choices],
         widget=forms.Select(attrs={"class": "form-select"}),
     )
+    order = forms.ChoiceField(
+        required=False,
+        choices=[
+            ("newest", "Newest first"),
+            ("oldest", "Oldest first"),
+            ("faces", "Most face detections"),
+            ("fps", "Highest average FPS"),
+        ],
+        initial="newest",
+        widget=forms.Select(attrs={"class": "form-select"}),
+    )
 
     def clean(self):
         cleaned_data = super().clean()

@@ -22,6 +22,10 @@
       {{ filter_form.end_date }}
       {% for error in filter_form.end_date.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}
     </div>
+    <div class="col-sm-6 col-md-3">
+      <label class="form-label" for="{{ filter_form.order.id_for_label }}">Sort by</label>
+      {{ filter_form.order }}
+    </div>
     <div class="col-auto"><button class="btn btn-outline-primary" type="submit">Apply filter</button></div>
     <div class="col-auto"><a class="btn btn-link" href="{% url 'detection:history' %}">Clear</a></div>
   </div>

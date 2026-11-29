@@ -175,6 +175,27 @@ class DetectionDataTests(TestCase):
         )
         self.assertContains(first_page, "status=completed&amp;page=2")
 
+    def test_history_orders_by_selected_metric_with_deterministic_results(self):
+        fewer_faces = DetectionSession.objects.create(
+            user=self.owner,
+            total_face_detections=1,
+        )
+        more_faces = DetectionSession.objects.create(
+            user=self.owner,
+            total_face_detections=50,
+        )
+        self.client.force_login(self.owner)
+
+        response = self.client.get(
+            reverse("detection:history"),
+            {"order": "faces"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        sessions = list(response.context["sessions"])
+        self.assertEqual(sessions[0].pk, more_faces.pk)
+        self.assertEqual(sessions[-1].pk, fewer_faces.pk)
+
     def test_session_detail_does_not_disclose_another_users_session(self):
         self.client.force_login(self.owner)
 

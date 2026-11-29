@@ -90,6 +90,15 @@ def history(request):
         face_detections=Sum("total_face_detections"),
         average_fps=Avg("average_fps"),
     )
+    orderings = {
+        "newest": ("-started_at", "-pk"),
+        "oldest": ("started_at", "pk"),
+        "faces": ("-total_face_detections", "-started_at", "-pk"),
+        "fps": ("-average_fps", "-started_at", "-pk"),
+    }
+    sessions = sessions.order_by(
+        *orderings[filter_form.cleaned_data["order"] or "newest"]
+    )
     page_obj = Paginator(sessions, SESSION_HISTORY_PAGE_SIZE).get_page(
         request.GET.get("page")
     )
