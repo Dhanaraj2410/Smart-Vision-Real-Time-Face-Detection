@@ -1,0 +1,439 @@
+import asyncio
+import csv
+import json
+import logging
+import mimetypes
+from pathlib import Path
+
+import cv2
+from aiortc import RTCPeerConnection, RTCSessionDescription
+from asgiref.sync import sync_to_async
+from django.conf import settings
+from django.contrib import messages
+from django.contrib.auth.decorators import login_required
+from django.core.exceptions import ImproperlyConfigured, ValidationError
+from django.db import DatabaseError
+from django.http import (
+    FileResponse,
+    HttpResponse,
+    HttpResponseNotAllowed,
+    JsonResponse,
+)
+from django.shortcuts import get_object_or_404, redirect, render
+from django.views.decorators.csrf import csrf_protect
+from django.views.decorators.http import require_POST
+
+from .forms import RecordingUploadForm, ScreenshotUploadForm
+from .ice import new_ice_configuration
+from .models import DetectionSession, SavedRecording, SavedScreenshot
+from .processing import VisionFrameProcessor
+from .streaming import (
+    WebRTCSession,
+    active_sessions,
+    activate_session,
+    finalize_session,
+    release_session_reservation,
+    reserve_session_slot,
+)
+
+logger = logging.getLogger(__name__)
+MAX_SIGNALING_BYTES = 1024 * 1024
+
+
+@login_required
+def live(request):
+    _, browser_ice_servers = new_ice_configuration()
+    return render(
+        request,
+        "detection/live.html",
+        {
+            "browser_ice_servers": browser_ice_servers,
+            "max_recording_bytes": settings.MAX_UPLOAD_SIZE,
+        },
+    )
+
+
+@login_required
+def history(request):
+    sessions = DetectionSession.objects.filter(user=request.user).prefetch_related(
+        "screenshots",
+        "recordings",
+    )
+    return render(request, "detection/history.html", {"sessions": sessions})
+
+
+@login_required
+def session_detail(request, session_id):
+    session = get_object_or_404(
+        DetectionSession,
+        user=request.user,
+        session_id=session_id,
+    )
+    return render(
+        request,
+        "detection/session_detail.html",
+        {
+            "session": session,
+            "records": session.records.all(),
+            "screenshots": session.screenshots.all(),
+            "recordings": session.recordings.all(),
+        },
+    )
+
+
+@login_required
+def export_session_csv(request, session_id):
+    session = get_object_or_404(
+        DetectionSession,
+        user=request.user,
+        session_id=session_id,
+    )
+    response = HttpResponse(content_type="text/csv; charset=utf-8")
+    response["Content-Disposition"] = (
+        f'attachment; filename="smart-vision-{session.session_id}.csv"'
+    )
+    writer = csv.writer(response)
+    writer.writerow(["Metric", "Value"])
+    writer.writerow(["Session ID", session.session_id])
+    writer.writerow(["Started", session.started_at.isoformat()])
+    writer.writerow([
+        "Ended",
+        session.ended_at.isoformat() if session.ended_at else "",
+    ])
+    writer.writerow(["Status", session.get_status_display()])
+    writer.writerow(["Frames processed", session.total_frames])
+    writer.writerow(["Maximum faces in one frame", session.max_faces])
+    writer.writerow(["Total face detections", session.total_face_detections])
+    writer.writerow(["Frames with eye detections", session.eye_detection_frames])
+    writer.writerow([
+        "Frames with smile-pattern detections",
+        session.smile_detection_frames,
+    ])
+    writer.writerow(["Average FPS", f"{session.average_fps:.2f}"])
+    writer.writerow([])
+    writer.writerow(["Sample time", "Faces", "Eyes", "Smiles"])
+    for record in session.records.all():
+        writer.writerow([
+            record.timestamp.isoformat(),
+            record.face_count,
+            record.eye_count,
+            record.smile_count,
+        ])
+    return response
+
+
+@login_required
+@require_POST
+def delete_session(request, session_id):
+    session = get_object_or_404(
+        DetectionSession,
+        user=request.user,
+        session_id=session_id,
+    )
+    if session.status == DetectionSession.Status.ACTIVE:
+        messages.error(request, "Stop the live session before deleting it.")
+        return redirect("detection:session_detail", session_id=session_id)
+    session.delete()
+    messages.success(request, "Detection session and its saved media were deleted.")
+    return redirect("detection:history")
+
+
+@csrf_protect
+async def webrtc_offer(request):
+    if request.method != "POST":
+        return HttpResponseNotAllowed(["POST"])
+    user = await request.auser()
+    if not user.is_authenticated:
+        return JsonResponse({"error": "Sign in to start detection."}, status=401)
+    if len(request.body) > MAX_SIGNALING_BYTES:
+        return JsonResponse({"error": "Signaling request is too large."}, status=413)
+
+    try:
+        payload = json.loads(request.body)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return JsonResponse({"error": "Invalid signaling request."}, status=400)
+    sdp = payload.get("sdp") if isinstance(payload, dict) else None
+    description_type = payload.get("type") if isinstance(payload, dict) else None
+    if (
+        not isinstance(sdp, str)
+        or not sdp
+        or len(sdp) > MAX_SIGNALING_BYTES
+        or description_type != "offer"
+    ):
+        return JsonResponse({"error": "A valid WebRTC offer is required."}, status=400)
+
+    try:
+        rtc_configuration, _ = new_ice_configuration()
+    except ImproperlyConfigured:
+        logger.exception("WebRTC ICE settings are invalid.")
+        return JsonResponse(
+            {"error": "The WebRTC connection is not configured on this server."},
+            status=503,
+        )
+
+    reservation = await reserve_session_slot(user.pk)
+    if reservation is None:
+        return JsonResponse(
+            {"error": "The server is at its live-session capacity."},
+            status=429,
+        )
+
+    database_session = None
+    try:
+        processor = await asyncio.to_thread(VisionFrameProcessor)
+        database_session = await sync_to_async(
+            DetectionSession.objects.create,
+            thread_sensitive=True,
+        )(user=user)
+        peer = RTCPeerConnection(rtc_configuration)
+    except (RuntimeError, OSError, cv2.error, DatabaseError):
+        release_session_reservation(reservation)
+        if database_session is not None:
+            await sync_to_async(finalize_session, thread_sensitive=True)(
+                database_session.pk,
+                {
+                    "total_frames": 0,
+                    "max_faces": 0,
+                    "total_face_detections": 0,
+                    "eye_detection_frames": 0,
+                    "smile_detection_frames": 0,
+                    "average_fps": 0.0,
+                },
+                DetectionSession.Status.FAILED,
+            )
+        logger.exception("Could not initialize the Smart Vision video session.")
+        return JsonResponse(
+            {"error": "The video session could not be initialized."},
+            status=503,
+        )
+
+    session = WebRTCSession(
+        database_session.pk,
+        database_session.session_id,
+        user.pk,
+        peer,
+        processor,
+    )
+    activate_session(reservation, session)
+
+    @peer.on("track")
+    def on_track(track):
+        session.add_remote_track(track)
+
+    @peer.on("datachannel")
+    def on_datachannel(channel):
+        session.options.data_channel = channel
+
+        @channel.on("message")
+        def on_message(message):
+            if len(message) > 4096:
+                logger.warning(
+                    "Oversized WebRTC control message for session %s",
+                    session.session_uuid,
+                )
+                channel.close()
+                return
+            try:
+                control = json.loads(message)
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                logger.warning(
+                    "Invalid WebRTC control message for session %s",
+                    session.session_uuid,
+                )
+                return
+            if not session.options.update(control):
+                logger.warning(
+                    "Unsupported WebRTC control message for session %s",
+                    session.session_uuid,
+                )
+
+    @peer.on("connectionstatechange")
+    async def on_connection_state_change():
+        if peer.connectionState == "failed":
+            await session.close(DetectionSession.Status.FAILED)
+        elif peer.connectionState == "closed" and not session._closed:
+            await session.close()
+        elif peer.connectionState == "disconnected":
+            asyncio.create_task(close_if_still_disconnected(session))
+
+    try:
+        await peer.setRemoteDescription(
+            RTCSessionDescription(sdp=sdp, type=description_type)
+        )
+        if session.track is None:
+            await session.close(DetectionSession.Status.FAILED)
+            return JsonResponse(
+                {"error": "The WebRTC offer did not include a video track."},
+                status=400,
+            )
+        answer = await peer.createAnswer()
+        await peer.setLocalDescription(answer)
+    except (ValueError, RuntimeError, OSError):
+        logger.exception(
+            "WebRTC negotiation failed for session %s",
+            session.session_uuid,
+        )
+        await session.close(DetectionSession.Status.FAILED)
+        return JsonResponse(
+            {"error": "Could not establish the video connection."},
+            status=400,
+        )
+
+    return JsonResponse(
+        {
+            "sdp": peer.localDescription.sdp,
+            "type": peer.localDescription.type,
+            "session_id": session.session_uuid,
+        }
+    )
+
+
+async def close_if_still_disconnected(session):
+    await asyncio.sleep(10)
+    if session.peer.connectionState == "disconnected":
+        await session.close(DetectionSession.Status.FAILED)
+
+
+@csrf_protect
+async def close_session(request, session_id):
+    if request.method != "POST":
+        return HttpResponseNotAllowed(["POST"])
+    user = await request.auser()
+    if not user.is_authenticated:
+        return JsonResponse({"error": "Sign in to manage this session."}, status=401)
+    session = await sync_to_async(
+        lambda: get_object_or_404(
+            DetectionSession,
+            user=user,
+            session_id=session_id,
+        ),
+        thread_sensitive=True,
+    )()
+
+    live_session = active_sessions.get(str(session_id))
+    if live_session is not None:
+        await live_session.close()
+    else:
+        await sync_to_async(finalize_session, thread_sensitive=True)(
+            session.pk,
+            {
+                "total_frames": session.total_frames,
+                "max_faces": session.max_faces,
+                "total_face_detections": session.total_face_detections,
+                "eye_detection_frames": session.eye_detection_frames,
+                "smile_detection_frames": session.smile_detection_frames,
+                "average_fps": session.average_fps,
+            },
+            DetectionSession.Status.COMPLETED,
+        )
+    return JsonResponse({"status": "closed"})
+
+
+@login_required
+@require_POST
+def upload_screenshot(request):
+    form = ScreenshotUploadForm(request.POST, request.FILES)
+    if not form.is_valid():
+        return JsonResponse({"errors": form.errors.get_json_data()}, status=400)
+    session = get_object_or_404(
+        DetectionSession,
+        user=request.user,
+        session_id=form.cleaned_data["session_id"],
+    )
+    screenshot = SavedScreenshot(
+        user=request.user,
+        session=session,
+        image=form.cleaned_data["image"],
+    )
+    try:
+        screenshot.full_clean()
+        screenshot.save()
+    except ValidationError as exc:
+        return JsonResponse({"errors": exc.message_dict}, status=400)
+    return JsonResponse(
+        {"id": screenshot.pk, "url": f"/detect/screenshots/{screenshot.pk}/"},
+        status=201,
+    )
+
+
+@login_required
+@require_POST
+def upload_recording(request):
+    form = RecordingUploadForm(request.POST, request.FILES)
+    if not form.is_valid():
+        return JsonResponse({"errors": form.errors.get_json_data()}, status=400)
+    session = get_object_or_404(
+        DetectionSession,
+        user=request.user,
+        session_id=form.cleaned_data["session_id"],
+    )
+    recording = SavedRecording(
+        user=request.user,
+        session=session,
+        video=form.cleaned_data["video"],
+        duration_seconds=form.cleaned_data["duration_seconds"],
+    )
+    try:
+        recording.full_clean()
+        recording.save()
+    except ValidationError as exc:
+        return JsonResponse({"errors": exc.message_dict}, status=400)
+    return JsonResponse(
+        {"id": recording.pk, "url": f"/detect/recordings/{recording.pk}/"},
+        status=201,
+    )
+
+
+@login_required
+def screenshot_file(request, pk):
+    screenshot = get_object_or_404(
+        SavedScreenshot.objects.select_related("user"),
+        pk=pk,
+        user=request.user,
+    )
+    return FileResponse(
+        screenshot.image.open("rb"),
+        content_type=(
+            mimetypes.guess_type(screenshot.image.name)[0] or "application/octet-stream"
+        ),
+    )
+
+
+@login_required
+def recording_file(request, pk):
+    recording = get_object_or_404(
+        SavedRecording.objects.select_related("user"),
+        pk=pk,
+        user=request.user,
+    )
+    response = FileResponse(
+        recording.video.open("rb"),
+        as_attachment=False,
+        filename=Path(recording.video.name).name,
+        content_type=(
+            mimetypes.guess_type(recording.video.name)[0] or "application/octet-stream"
+        ),
+    )
+    return response
+
+
+@login_required
+@require_POST
+def delete_screenshot(request, pk):
+    screenshot = get_object_or_404(SavedScreenshot, pk=pk, user=request.user)
+    session_id = screenshot.session.session_id
+    screenshot.image.delete(save=False)
+    screenshot.delete()
+    messages.success(request, "Screenshot deleted.")
+    return redirect("detection:session_detail", session_id=session_id)
+
+
+@login_required
+@require_POST
+def delete_recording(request, pk):
+    recording = get_object_or_404(SavedRecording, pk=pk, user=request.user)
+    recording.video.delete(save=False)
+    session_id = recording.session.session_id
+    recording.delete()
+    messages.success(request, "Recording deleted.")
+    return redirect("detection:session_detail", session_id=session_id)

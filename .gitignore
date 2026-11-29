@@ -3,8 +3,14 @@ __pycache__/
 .venv/
 venv/
 .env
+.env.*
+!.env.example
 .pytest_cache/
 .coverage
+db.sqlite3
+staticfiles/
+media/
+*.log
 outputs/screenshots/*
 outputs/recordings/*
 outputs/logs/*

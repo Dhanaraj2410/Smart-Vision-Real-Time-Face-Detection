@@ -1,0 +1,458 @@
+import asyncio
+import json
+import tempfile
+from datetime import timedelta
+from fractions import Fraction
+from io import BytesIO, StringIO
+
+from aiortc import MediaStreamTrack, RTCPeerConnection, RTCSessionDescription
+from av import VideoFrame
+import numpy as np
+from PIL import Image
+from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.management import call_command
+from django.test import AsyncClient, TestCase, TransactionTestCase, override_settings
+from django.urls import reverse
+from django.utils import timezone
+
+from .models import DetectionSession, SavedScreenshot
+from .processing import VisionFrameProcessor
+from .streaming import (
+    SessionMetrics,
+    StreamOptions,
+    active_sessions,
+    pending_sessions,
+    release_session_reservation,
+    reserve_session_slot,
+)
+
+User = get_user_model()
+
+
+class DetectionDataTests(TestCase):
+    def setUp(self):
+        self.owner = User.objects.create_user(
+            username="owner",
+            email="owner@example.com",
+            password="SecurePass!2345",
+        )
+        self.other_user = User.objects.create_user(
+            username="other",
+            email="other@example.com",
+            password="SecurePass!2345",
+        )
+        self.session = DetectionSession.objects.create(
+            user=self.owner,
+            total_frames=10,
+            total_face_detections=3,
+            average_fps=20.0,
+            status=DetectionSession.Status.COMPLETED,
+        )
+        self.other_session = DetectionSession.objects.create(
+            user=self.other_user,
+            total_frames=7,
+            total_face_detections=99,
+            average_fps=10.0,
+            status=DetectionSession.Status.COMPLETED,
+        )
+
+    def test_dashboard_aggregates_only_the_signed_in_users_sessions(self):
+        self.client.force_login(self.owner)
+
+        response = self.client.get(reverse("dashboard:home"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["session_count"], 1)
+        self.assertEqual(response.context["total_faces"], 3)
+
+    def test_session_detail_does_not_disclose_another_users_session(self):
+        self.client.force_login(self.owner)
+
+        response = self.client.get(
+            reverse(
+                "detection:session_detail",
+                args=(self.other_session.session_id,),
+            )
+        )
+
+        self.assertEqual(response.status_code, 404)
+
+    def test_csv_export_is_scoped_to_the_session_owner(self):
+        self.client.force_login(self.owner)
+        own_export = self.client.get(
+            reverse(
+                "detection:export_session_csv",
+                args=(self.session.session_id,),
+            )
+        )
+        foreign_export = self.client.get(
+            reverse(
+                "detection:export_session_csv",
+                args=(self.other_session.session_id,),
+            )
+        )
+
+        self.assertEqual(own_export.status_code, 200)
+        self.assertIn("Total face detections,3", own_export.content.decode())
+        self.assertEqual(foreign_export.status_code, 404)
+
+    def test_completed_session_can_be_deleted_but_active_session_cannot(self):
+        self.client.force_login(self.owner)
+        active = DetectionSession.objects.create(
+            user=self.owner,
+            status=DetectionSession.Status.ACTIVE,
+        )
+
+        blocked = self.client.post(
+            reverse("detection:delete_session", args=(active.session_id,))
+        )
+
+        self.assertRedirects(
+            blocked,
+            reverse("detection:session_detail", args=(active.session_id,)),
+        )
+        self.assertTrue(
+            DetectionSession.objects.filter(pk=active.pk).exists()
+        )
+
+        deleted = self.client.post(
+            reverse("detection:delete_session", args=(self.session.session_id,))
+        )
+
+        self.assertRedirects(deleted, reverse("detection:history"))
+        self.assertFalse(
+            DetectionSession.objects.filter(pk=self.session.pk).exists()
+        )
+
+    def test_stale_session_cleanup_only_marks_old_active_sessions_failed(self):
+        stale = DetectionSession.objects.create(
+            user=self.owner,
+            status=DetectionSession.Status.ACTIVE,
+        )
+        recent = DetectionSession.objects.create(
+            user=self.owner,
+            status=DetectionSession.Status.ACTIVE,
+        )
+        DetectionSession.objects.filter(pk=stale.pk).update(
+            started_at=timezone.now() - timedelta(hours=25)
+        )
+
+        call_command(
+            "close_stale_sessions",
+            older_than_minutes=1440,
+            stdout=StringIO(),
+        )
+
+        stale.refresh_from_db()
+        recent.refresh_from_db()
+        self.assertEqual(stale.status, DetectionSession.Status.FAILED)
+        self.assertEqual(recent.status, DetectionSession.Status.ACTIVE)
+
+    def test_assets_reject_a_session_owned_by_another_user(self):
+        self.client.force_login(self.owner)
+        image_bytes = self._jpeg_bytes()
+        screenshot = SimpleUploadedFile(
+            "capture.jpg",
+            image_bytes,
+            content_type="image/jpeg",
+        )
+
+        response = self.client.post(
+            reverse("detection:upload_screenshot"),
+            {
+                "session_id": str(self.other_session.session_id),
+                "image": screenshot,
+            },
+        )
+
+        self.assertEqual(response.status_code, 404)
+
+    def test_model_rejects_cross_owner_screenshot_link(self):
+        screenshot = SavedScreenshot(
+            user=self.other_user,
+            session=self.session,
+            image="screenshots/other/capture.jpg",
+        )
+
+        with self.assertRaises(ValidationError):
+            screenshot.clean()
+
+    @staticmethod
+    def _jpeg_bytes():
+        buffer = BytesIO()
+        Image.new("RGB", (8, 8), color="blue").save(buffer, format="JPEG")
+        return buffer.getvalue()
+
+
+class ScreenshotUploadTests(TestCase):
+    def setUp(self):
+        self.temp_media = tempfile.TemporaryDirectory()
+        self.media_settings = override_settings(MEDIA_ROOT=self.temp_media.name)
+        self.media_settings.enable()
+        self.user = User.objects.create_user(
+            username="camera-user",
+            email="camera@example.com",
+            password="SecurePass!2345",
+        )
+        self.session = DetectionSession.objects.create(user=self.user)
+        self.client.force_login(self.user)
+
+    def tearDown(self):
+        self.media_settings.disable()
+        self.temp_media.cleanup()
+
+    def test_screenshot_is_saved_and_only_available_to_its_owner(self):
+        buffer = BytesIO()
+        Image.new("RGB", (8, 8), color="green").save(buffer, format="JPEG")
+        upload = SimpleUploadedFile(
+            "capture.jpg",
+            buffer.getvalue(),
+            content_type="image/jpeg",
+        )
+
+        response = self.client.post(
+            reverse("detection:upload_screenshot"),
+            {"session_id": str(self.session.session_id), "image": upload},
+        )
+
+        self.assertEqual(response.status_code, 201)
+        screenshot = SavedScreenshot.objects.get(pk=response.json()["id"])
+        self.assertTrue(screenshot.image.storage.exists(screenshot.image.name))
+        file_response = self.client.get(
+            reverse("detection:screenshot_file", args=(screenshot.pk,))
+        )
+        self.assertEqual(file_response.status_code, 200)
+        file_response.close()
+
+        other = User.objects.create_user(
+            username="visitor",
+            email="visitor@example.com",
+            password="SecurePass!2345",
+        )
+        self.client.force_login(other)
+        self.assertEqual(
+            self.client.get(
+                reverse("detection:screenshot_file", args=(screenshot.pk,))
+            ).status_code,
+            404,
+        )
+        file_storage = screenshot.image.storage
+        file_name = screenshot.image.name
+        self.session.delete()
+        self.assertFalse(file_storage.exists(file_name))
+
+    def test_invalid_recording_bytes_are_rejected(self):
+        from .forms import RecordingUploadForm
+
+        form = RecordingUploadForm(
+            data={
+                "session_id": str(self.session.session_id),
+                "duration_seconds": 4,
+            },
+            files={
+                "video": SimpleUploadedFile(
+                    "fake.webm",
+                    b"not a video",
+                    content_type="video/webm",
+                )
+            },
+        )
+
+        self.assertFalse(form.is_valid())
+
+
+class VideoProcessingTests(TestCase):
+    def test_frame_processor_preserves_dimensions_and_detection_options(self):
+        class FakeDetector:
+            def __init__(self):
+                self.options = None
+
+            def analyze(self, frame, detect_eyes, detect_smiles):
+                self.options = (detect_eyes, detect_smiles)
+                return [
+                    {
+                        "box": (20, 20, 100, 100),
+                        "eyes": [(20, 25, 20, 10)],
+                        "smiles": [(30, 20, 25, 12)],
+                    }
+                ]
+
+        detector = FakeDetector()
+        processor = VisionFrameProcessor(detector)
+        frame = np.zeros((160, 240, 3), dtype=np.uint8)
+
+        rendered, stats = processor.process(
+            frame,
+            eyes_enabled=False,
+            smiles_enabled=True,
+            privacy_enabled=True,
+        )
+
+        self.assertEqual(rendered.shape, frame.shape)
+        self.assertEqual(detector.options, (False, True))
+        self.assertEqual(stats["face_count"], 1)
+        self.assertEqual(stats["eye_count"], 1)
+        self.assertEqual(stats["smile_count"], 1)
+        self.assertGreater(stats["fps"], 0)
+
+    def test_aggregate_metrics_count_feature_frames_once(self):
+        metrics = SessionMetrics()
+        metrics.update({"face_count": 2, "eye_count": 3, "smile_count": 1})
+        metrics.update({"face_count": 1, "eye_count": 0, "smile_count": 0})
+
+        snapshot = metrics.snapshot()
+
+        self.assertEqual(snapshot["total_frames"], 2)
+        self.assertEqual(snapshot["total_face_detections"], 3)
+        self.assertEqual(snapshot["eye_detection_frames"], 1)
+        self.assertEqual(snapshot["smile_detection_frames"], 1)
+
+    def test_controls_ignore_non_boolean_values(self):
+        options = StreamOptions()
+
+        accepted = options.update(
+            {
+                "type": "settings",
+                "eyes_enabled": False,
+                "smiles_enabled": "false",
+                "paused": True,
+            }
+        )
+
+        self.assertTrue(accepted)
+        self.assertFalse(options.eyes_enabled)
+        self.assertTrue(options.smiles_enabled)
+        self.assertTrue(options.paused)
+
+    @override_settings(
+        WEBRTC_MAX_SESSIONS=1,
+        WEBRTC_MAX_SESSIONS_PER_USER=1,
+    )
+    def test_active_stream_capacity_is_reserved_and_released(self):
+        async def reserve_twice():
+            reservation = await reserve_session_slot(500)
+            blocked = await reserve_session_slot(500)
+            return reservation, blocked
+
+        reservation, blocked = asyncio.run(reserve_twice())
+        self.assertIsNotNone(reservation)
+        self.assertIsNone(blocked)
+        release_session_reservation(reservation)
+        self.assertNotIn(reservation, pending_sessions)
+        self.assertEqual(len(active_sessions), 0)
+
+
+class WebRTCRequestTests(TransactionTestCase):
+    def test_offer_rejects_anonymous_user(self):
+        async def make_request():
+            return await AsyncClient().post(
+                reverse("detection:webrtc_offer"),
+                data='{"type":"offer","sdp":"invalid"}',
+                content_type="application/json",
+            )
+
+        response = asyncio.run(make_request())
+
+        self.assertEqual(response.status_code, 401)
+
+    def test_offer_rejects_malformed_payload_for_authenticated_user(self):
+        async def make_request():
+            client = AsyncClient()
+            await client.aforce_login(self.user)
+            return await client.post(
+                reverse("detection:webrtc_offer"),
+                data="{",
+                content_type="application/json",
+            )
+
+        self.user = User.objects.create_user(
+            username="rtc-user",
+            email="rtc@example.com",
+            password="SecurePass!2345",
+        )
+        response = asyncio.run(make_request())
+
+        self.assertEqual(response.status_code, 400)
+
+    @override_settings(WEBRTC_STUN_SERVER="", WEBRTC_TURN_SERVER="")
+    def test_synthetic_video_completes_webrtc_offer_and_returns_processed_frames(self):
+        user = User.objects.create_user(
+            username="video-user",
+            email="video@example.com",
+            password="SecurePass!2345",
+        )
+
+        async def run_exchange():
+            client = AsyncClient()
+            await client.aforce_login(user)
+            peer = RTCPeerConnection()
+            remote_track = asyncio.get_running_loop().create_future()
+
+            class SyntheticVideoTrack(MediaStreamTrack):
+                kind = "video"
+
+                def __init__(self):
+                    super().__init__()
+                    self.frame_number = 0
+
+                async def recv(self):
+                    await asyncio.sleep(0.03)
+                    frame = VideoFrame.from_ndarray(
+                        np.zeros((120, 160, 3), dtype=np.uint8),
+                        format="bgr24",
+                    )
+                    frame.pts = self.frame_number * 3000
+                    frame.time_base = Fraction(1, 90000)
+                    self.frame_number += 1
+                    return frame
+
+            @peer.on("track")
+            def on_track(track):
+                if not remote_track.done():
+                    remote_track.set_result(track)
+
+            peer.addTrack(SyntheticVideoTrack())
+            peer.createDataChannel("controls")
+            await peer.setLocalDescription(await peer.createOffer())
+            response = await client.post(
+                reverse("detection:webrtc_offer"),
+                data=json.dumps(
+                    {
+                        "type": peer.localDescription.type,
+                        "sdp": peer.localDescription.sdp,
+                    }
+                ),
+                content_type="application/json",
+            )
+            self.assertEqual(response.status_code, 200, response.content)
+            answer = response.json()
+            await peer.setRemoteDescription(
+                RTCSessionDescription(
+                    sdp=answer["sdp"],
+                    type=answer["type"],
+                )
+            )
+            incoming_track = await asyncio.wait_for(remote_track, timeout=10)
+            received_frame = await asyncio.wait_for(
+                incoming_track.recv(),
+                timeout=10,
+            )
+            self.assertEqual(received_frame.width, 160)
+            self.assertEqual(received_frame.height, 120)
+
+            close_response = await client.post(
+                reverse(
+                    "detection:close_session",
+                    args=(answer["session_id"],),
+                )
+            )
+            self.assertEqual(close_response.status_code, 200)
+            await peer.close()
+            return answer["session_id"]
+
+        session_uuid = asyncio.run(run_exchange())
+        session = DetectionSession.objects.get(session_id=session_uuid)
+        self.assertEqual(session.status, DetectionSession.Status.COMPLETED)
+        self.assertGreaterEqual(session.total_frames, 1)
