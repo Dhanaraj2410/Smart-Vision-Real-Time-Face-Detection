@@ -18,6 +18,7 @@ from django.db.models import Avg, Count, Sum
 from django.http import (
     FileResponse,
     HttpResponse,
+    HttpResponseBadRequest,
     HttpResponseNotAllowed,
     JsonResponse,
 )
@@ -45,6 +46,24 @@ from .streaming import (
 logger = logging.getLogger(__name__)
 MAX_SIGNALING_BYTES = 1024 * 1024
 SESSION_HISTORY_PAGE_SIZE = 25
+SESSION_HISTORY_ORDERINGS = {
+    "newest": ("-started_at", "-pk"),
+    "oldest": ("started_at", "pk"),
+    "faces": ("-total_face_detections", "-started_at", "-pk"),
+    "fps": ("-average_fps", "-started_at", "-pk"),
+}
+
+
+def filtered_history_queryset(user, filters):
+    sessions = DetectionSession.objects.filter(user=user)
+    if filters["status"]:
+        sessions = sessions.filter(status=filters["status"])
+    if filters["start_date"]:
+        sessions = sessions.filter(started_at__date__gte=filters["start_date"])
+    if filters["end_date"]:
+        sessions = sessions.filter(started_at__date__lte=filters["end_date"])
+    ordering = filters["order"] or "newest"
+    return sessions.order_by(*SESSION_HISTORY_ORDERINGS[ordering])
 
 
 @login_required
@@ -75,29 +94,14 @@ def history(request):
         response.status_code = 400
         return response
 
-    sessions = DetectionSession.objects.filter(user=request.user)
-    status = filter_form.cleaned_data["status"]
-    if status:
-        sessions = sessions.filter(status=status)
-    start_date = filter_form.cleaned_data["start_date"]
-    end_date = filter_form.cleaned_data["end_date"]
-    if start_date:
-        sessions = sessions.filter(started_at__date__gte=start_date)
-    if end_date:
-        sessions = sessions.filter(started_at__date__lte=end_date)
+    sessions = filtered_history_queryset(
+        request.user,
+        filter_form.cleaned_data,
+    )
     totals = sessions.aggregate(
         session_count=Count("pk"),
         face_detections=Sum("total_face_detections"),
         average_fps=Avg("average_fps"),
-    )
-    orderings = {
-        "newest": ("-started_at", "-pk"),
-        "oldest": ("started_at", "pk"),
-        "faces": ("-total_face_detections", "-started_at", "-pk"),
-        "fps": ("-average_fps", "-started_at", "-pk"),
-    }
-    sessions = sessions.order_by(
-        *orderings[filter_form.cleaned_data["order"] or "newest"]
     )
     page_obj = Paginator(sessions, SESSION_HISTORY_PAGE_SIZE).get_page(
         request.GET.get("page")
@@ -116,6 +120,49 @@ def history(request):
             },
         },
     )
+
+
+@login_required
+def export_history_csv(request):
+    filter_form = SessionHistoryFilterForm(request.GET)
+    if not filter_form.is_valid():
+        return HttpResponseBadRequest("Invalid session history filters.")
+
+    sessions = filtered_history_queryset(
+        request.user,
+        filter_form.cleaned_data,
+    )
+    response = HttpResponse(content_type="text/csv; charset=utf-8")
+    response["Content-Disposition"] = (
+        'attachment; filename="smart-vision-session-history.csv"'
+    )
+    writer = csv.writer(response)
+    writer.writerow(
+        [
+            "Session ID",
+            "Started",
+            "Ended",
+            "Status",
+            "Frames processed",
+            "Total face detections",
+            "Maximum faces in one frame",
+            "Average FPS",
+        ]
+    )
+    for session in sessions.iterator():
+        writer.writerow(
+            [
+                session.session_id,
+                session.started_at.isoformat(),
+                session.ended_at.isoformat() if session.ended_at else "",
+                session.get_status_display(),
+                session.total_frames,
+                session.total_face_detections,
+                session.max_faces,
+                f"{session.average_fps:.2f}",
+            ]
+        )
+    return response
 
 
 @login_required

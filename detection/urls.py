@@ -7,6 +7,11 @@ app_name = "detection"
 urlpatterns = [
     path("live/", views.live, name="live"),
     path("sessions/", views.history, name="history"),
+    path(
+        "sessions/export.csv",
+        views.export_history_csv,
+        name="export_history_csv",
+    ),
     path("sessions/<uuid:session_id>/", views.session_detail, name="session_detail"),
     path(
         "sessions/<uuid:session_id>/export.csv",

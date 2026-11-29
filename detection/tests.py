@@ -1,4 +1,5 @@
 import asyncio
+import csv
 import json
 import tempfile
 from datetime import timedelta
@@ -226,6 +227,30 @@ class DetectionDataTests(TestCase):
         self.assertEqual(own_export.status_code, 200)
         self.assertIn("Total face detections,3", own_export.content.decode())
         self.assertEqual(foreign_export.status_code, 404)
+
+    def test_history_csv_exports_only_filtered_owner_sessions(self):
+        self.client.force_login(self.owner)
+
+        response = self.client.get(
+            reverse("detection:export_history_csv"),
+            {"status": DetectionSession.Status.COMPLETED},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        rows = list(csv.reader(response.content.decode().splitlines()))
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[1][0], str(self.session.session_id))
+        self.assertNotIn(str(self.other_session.session_id), response.content.decode())
+
+    def test_history_csv_rejects_invalid_filters(self):
+        self.client.force_login(self.owner)
+
+        response = self.client.get(
+            reverse("detection:export_history_csv"),
+            {"status": "unknown"},
+        )
+
+        self.assertEqual(response.status_code, 400)
 
     def test_completed_session_can_be_deleted_but_active_session_cannot(self):
         self.client.force_login(self.owner)
