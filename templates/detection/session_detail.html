@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block title %}Session details · Smart Vision{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-4">
+  <div><h1 class="h2">Detection session</h1><p class="text-secondary mb-0">{{ session.started_at|date:"M j, Y H:i:s" }}</p></div>
+  <div class="d-flex gap-2">
+    <a class="btn btn-outline-primary" href="{% url 'detection:export_session_csv' session.session_id %}">Export CSV</a>
+    <a class="btn btn-outline-secondary" href="{% url 'detection:history' %}">Back to history</a>
+  </div>
+</div>
+<div class="row g-3">
+  <div class="col-md-4"><div class="card"><div class="card-body"><div class="metric-value">{{ session.total_frames }}</div><div>Frames processed</div></div></div></div>
+  <div class="col-md-4"><div class="card"><div class="card-body"><div class="metric-value">{{ session.total_face_detections }}</div><div>Face detections</div></div></div></div>
+  <div class="col-md-4"><div class="card"><div class="card-body"><div class="metric-value">{{ session.average_fps|floatformat:1 }}</div><div>Average FPS</div></div></div></div>
+</div>
+<div class="row g-3 mt-1">
+  <div class="col-md-4"><div class="card"><div class="card-body"><div class="metric-value">{{ session.max_faces }}</div><div>Maximum faces in one frame</div></div></div></div>
+  <div class="col-md-4"><div class="card"><div class="card-body"><div class="metric-value">{{ session.eye_detection_frames }}</div><div>Frames with eye detections</div></div></div></div>
+  <div class="col-md-4"><div class="card"><div class="card-body"><div class="metric-value">{{ session.smile_detection_frames }}</div><div>Frames with smile-pattern detections</div></div></div></div>
+</div>
+<section class="card mt-4">
+  <div class="card-header bg-white"><h2 class="h5 mb-0">Saved screenshots</h2></div>
+  <div class="card-body d-flex flex-wrap gap-3">
+    {% for screenshot in screenshots %}
+      <div>
+        <a href="{% url 'detection:screenshot_file' screenshot.pk %}">
+          <img class="session-thumb" src="{% url 'detection:screenshot_file' screenshot.pk %}" alt="Screenshot from this session">
+        </a>
+        <form method="post" action="{% url 'detection:delete_screenshot' screenshot.pk %}" onsubmit="return confirm('Delete this screenshot?');">
+          {% csrf_token %}<button class="btn btn-link btn-sm text-danger px-0" type="submit">Delete screenshot</button>
+        </form>
+      </div>
+    {% empty %}<p class="text-secondary mb-0">No screenshots saved for this session.</p>{% endfor %}
+  </div>
+</section>
+<section class="card mt-4">
+  <div class="card-header bg-white"><h2 class="h5 mb-0">Saved recordings</h2></div>
+  <div class="card-body">
+    {% for recording in recordings %}
+      <div class="recording-item mb-4">
+        <video class="w-100" controls preload="metadata" src="{% url 'detection:recording_file' recording.pk %}"></video>
+        <div class="d-flex justify-content-between align-items-center">
+          <span>{{ recording.created_at|date:"M j, Y H:i" }} · {{ recording.duration_seconds }}s</span>
+          <form method="post" action="{% url 'detection:delete_recording' recording.pk %}" onsubmit="return confirm('Delete this recording?');">
+            {% csrf_token %}<button class="btn btn-link btn-sm text-danger" type="submit">Delete recording</button>
+          </form>
+        </div>
+      </div>
+    {% empty %}<p class="text-secondary mb-0">No recordings saved for this session.</p>{% endfor %}
+  </div>
+</section>
+<section class="card mt-4">
+  <div class="card-header bg-white"><h2 class="h5 mb-0">Detection samples</h2></div>
+  <div class="table-responsive">
+    <table class="table mb-0"><thead><tr><th>Time</th><th>Faces</th><th>Eyes</th><th>Smiles</th></tr></thead>
+      <tbody>{% for record in records %}
+        <tr><td>{{ record.timestamp|date:"H:i:s" }}</td><td>{{ record.face_count }}</td><td>{{ record.eye_count }}</td><td>{{ record.smile_count }}</td></tr>
+      {% empty %}<tr><td class="text-secondary" colspan="4">No aggregate samples were recorded.</td></tr>{% endfor %}</tbody>
+    </table>
+  </div>
+</section>
+{% if session.status != "active" %}
+  <form class="mt-4" method="post" action="{% url 'detection:delete_session' session.session_id %}" onsubmit="return confirm('Delete this session and all its saved files? This cannot be undone.');">
+    {% csrf_token %}<button class="btn btn-outline-danger" type="submit">Delete this session</button>
+  </form>
+{% endif %}
+{% endblock %}

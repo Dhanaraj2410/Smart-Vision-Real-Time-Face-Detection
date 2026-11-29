@@ -1,0 +1,115 @@
+{% extends "base.html" %}
+{% block title %}Dashboard · Smart Vision{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+  <div>
+    <p class="text-uppercase small fw-semibold text-primary mb-1">Workspace</p>
+    <h1 class="h2 mb-1">Welcome, {{ user.username }}</h1>
+    <p class="text-secondary mb-0">Your private computer-vision activity at a glance.</p>
+  </div>
+  <a class="btn btn-primary" href="{% url 'detection:live' %}">Start a detection session</a>
+</div>
+<form class="card card-body mb-4" method="get">
+  <div class="row g-2 align-items-end">
+    <div class="col-sm-4">
+      <label class="form-label" for="dateFrom">From</label>
+      <input class="form-control" id="dateFrom" type="date" name="from" value="{{ date_from|date:'Y-m-d' }}">
+    </div>
+    <div class="col-sm-4">
+      <label class="form-label" for="dateTo">To</label>
+      <input class="form-control" id="dateTo" type="date" name="to" value="{{ date_to|date:'Y-m-d' }}">
+    </div>
+    <div class="col-sm-4"><button class="btn btn-outline-primary" type="submit">Apply date filter</button></div>
+  </div>
+</form>
+<div class="row g-3 mb-4">
+  <div class="col-md-4"><div class="metric-card card"><div class="card-body"><div class="metric-value">{{ session_count }}</div><div class="text-secondary">Detection sessions</div></div></div></div>
+  <div class="col-md-4"><div class="metric-card card"><div class="card-body"><div class="metric-value">{{ total_faces|default:0 }}</div><div class="text-secondary">Faces detected</div></div></div></div>
+  <div class="col-md-4"><div class="metric-card card"><div class="card-body"><div class="metric-value">{{ average_fps|default:0|floatformat:1 }}</div><div class="text-secondary">Average FPS</div></div></div></div>
+  <div class="col-md-4"><div class="metric-card card"><div class="card-body"><div class="metric-value">{{ max_faces|default:0 }}</div><div class="text-secondary">Maximum faces in a session</div></div></div></div>
+  <div class="col-md-4"><div class="metric-card card"><div class="card-body"><div class="metric-value">{{ eye_frames|default:0 }}</div><div class="text-secondary">Frames with eye detections</div></div></div></div>
+  <div class="col-md-4"><div class="metric-card card"><div class="card-body"><div class="metric-value">{{ smile_frames|default:0 }}</div><div class="text-secondary">Frames with smile-pattern detections</div></div></div></div>
+</div>
+<section class="card mb-4">
+  <div class="card-header bg-white"><h2 class="h5 mb-0">Detection activity</h2></div>
+  <div class="card-body"><canvas id="activityChart" height="90" aria-label="Daily face, eye and smile detections"></canvas>
+    {{ chart_data|json_script:"activity-data" }}
+  </div>
+</section>
+<section class="card">
+  <div class="card-header bg-white d-flex justify-content-between align-items-center">
+    <h2 class="h5 mb-0">Recent sessions</h2>
+    <a href="{% url 'detection:history' %}">View all</a>
+  </div>
+  <div class="table-responsive">
+    <table class="table align-middle mb-0">
+      <thead><tr><th>Started</th><th>Status</th><th>Frames</th><th>Faces</th><th>Average FPS</th></tr></thead>
+      <tbody>
+      {% for session in sessions %}
+        <tr>
+          <td><a href="{% url 'detection:session_detail' session.session_id %}">{{ session.started_at|date:"M j, Y H:i" }}</a></td>
+          <td>{{ session.get_status_display }}</td>
+          <td>{{ session.total_frames }}</td>
+          <td>{{ session.total_face_detections }}</td>
+          <td>{{ session.average_fps|floatformat:1 }}</td>
+        </tr>
+      {% empty %}
+        <tr><td class="text-secondary py-4 text-center" colspan="5">No sessions yet. Start your first detection session to see analytics here.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+<div class="row g-3 mt-1">
+  <section class="col-lg-6">
+    <div class="card h-100">
+      <div class="card-header bg-white"><h2 class="h5 mb-0">Recent screenshots</h2></div>
+      <div class="card-body">
+        {% for screenshot in recent_screenshots %}
+          <a class="d-inline-block me-2 mb-2" href="{% url 'detection:screenshot_file' screenshot.pk %}">
+            <img class="recent-thumb" src="{% url 'detection:screenshot_file' screenshot.pk %}" alt="Saved detection screenshot">
+          </a>
+        {% empty %}<p class="text-secondary mb-0">No screenshots saved yet.</p>{% endfor %}
+      </div>
+    </div>
+  </section>
+  <section class="col-lg-6">
+    <div class="card h-100">
+      <div class="card-header bg-white"><h2 class="h5 mb-0">Recent recordings</h2></div>
+      <div class="list-group list-group-flush">
+        {% for recording in recent_recordings %}
+          <a class="list-group-item list-group-item-action" href="{% url 'detection:recording_file' recording.pk %}">
+            {{ recording.created_at|date:"M j, Y H:i" }} · {{ recording.duration_seconds }}s
+          </a>
+        {% empty %}<div class="list-group-item text-secondary">No recordings saved yet.</div>{% endfor %}
+      </div>
+    </div>
+  </section>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+<script>
+  const activity = JSON.parse(document.getElementById("activity-data").textContent);
+  const chartCanvas = document.getElementById("activityChart");
+  if (activity.length && window.Chart) {
+    new Chart(chartCanvas, {
+      type: "line",
+      data: {
+        labels: activity.map((item) => item.date),
+        datasets: [
+          { label: "Faces", data: activity.map((item) => item.faces), borderColor: "#176b87" },
+          { label: "Eyes", data: activity.map((item) => item.eyes), borderColor: "#29a879" },
+          { label: "Smiles", data: activity.map((item) => item.smiles), borderColor: "#d76b58" },
+        ],
+      },
+      options: { responsive: true, maintainAspectRatio: true },
+    });
+  } else {
+    chartCanvas.replaceWith(Object.assign(document.createElement("p"), {
+      className: "text-secondary mb-0",
+      textContent: "Detection samples will appear here after a session is complete.",
+    }));
+  }
+</script>
+{% endblock %}

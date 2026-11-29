@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Session history · Smart Vision{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-4">
+  <div><h1 class="h2 mb-1">Session history</h1><p class="text-secondary mb-0">Only your own sessions are shown.</p></div>
+  <a class="btn btn-primary" href="{% url 'detection:live' %}">New session</a>
+</div>
+<div class="card"><div class="table-responsive">
+  <table class="table align-middle mb-0"><thead><tr><th>Started</th><th>Status</th><th>Frames</th><th>Faces</th><th>Eye frames</th><th>Smile frames</th><th></th></tr></thead>
+  <tbody>{% for session in sessions %}
+    <tr>
+      <td>{{ session.started_at|date:"M j, Y H:i" }}</td><td>{{ session.get_status_display }}</td><td>{{ session.total_frames }}</td>
+      <td>{{ session.total_face_detections }}</td><td>{{ session.eye_detection_frames }}</td><td>{{ session.smile_detection_frames }}</td>
+      <td class="text-nowrap">
+        <a href="{% url 'detection:session_detail' session.session_id %}">Details</a>
+        <a class="ms-2" href="{% url 'detection:export_session_csv' session.session_id %}">CSV</a>
+        {% if session.status != "active" %}
+          <form class="d-inline ms-2" method="post" action="{% url 'detection:delete_session' session.session_id %}" onsubmit="return confirm('Delete this session and its saved media? This cannot be undone.');">
+            {% csrf_token %}<button class="btn btn-link btn-sm text-danger p-0" type="submit">Delete</button>
+          </form>
+        {% endif %}
+      </td>
+    </tr>
+  {% empty %}<tr><td class="text-secondary py-4 text-center" colspan="7">No detection sessions yet.</td></tr>{% endfor %}</tbody>
+  </table>
+</div></div>
+{% endblock %}
