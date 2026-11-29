@@ -1,6 +1,6 @@
-# Smart Vision – Real-Time Face, Eye & Smile Detection System
+# Smart Vision – Real-Time Face, Eye and Smile Detection System
 
-A Python + OpenCV computer-vision project that detects faces, eyes and smile-like patterns from a webcam feed. It includes a live HUD, temporary face IDs, privacy blur, screenshots, video recording, pause/resume controls and CSV session analytics.
+A computer-vision application with both a standalone Python/OpenCV desktop mode and a browser-based Django web application. The web app uses browser camera permission and WebRTC to send video to a server-side OpenCV pipeline; it does not open a server webcam.
 
 > **Important:** Haar Cascade smile detection is a visual pattern detector, not a reliable emotion or mental-state detector. Results can be inaccurate and depend on lighting, camera angle and image quality. Face IDs are temporary tracking labels, not identity recognition.
 
@@ -22,31 +22,57 @@ A Python + OpenCV computer-vision project that detects faces, eyes and smile-lik
 - Automatically save session analytics as CSV
 - Configurable webcam index and detection parameters
 
+### Web application
+
+- Django authentication: registration, login/logout, profile editing, password change and reset
+- Browser webcam permission through `getUserMedia()` and server-side video processing with `aiortc`
+- Live face, eye and smile-pattern detection with temporary tracking IDs and FPS statistics
+- Eye/smile detection toggles, pause/resume, privacy blur, screenshot and recording controls
+- Per-user session history, charts, aggregate analytics, and CSV export
+- Private, owner-checked screenshot and recording views with upload validation and deletion
+- MySQL-backed production configuration using environment variables; SQLite is available only as a local development/test fallback
+- Django admin, health endpoint, upload/session limits and WebRTC session capacity limits
+
 ## Architecture
 
-- `main.py` starts the application.
-- `smart_vision/app.py` owns webcam capture, the display loop, keyboard
-  controls, screenshots and video recording.
-- `smart_vision/detector.py` performs grayscale preprocessing and Haar Cascade
-  face, eye and smile-pattern detection.
-- `smart_vision/tracker.py` assigns temporary IDs by matching face centroids
-  between consecutive frames.
-- `smart_vision/analytics.py` collects session metrics and writes the CSV
-  report.
-- `smart_vision/config.py` centralizes output paths, cascade paths and detector
-  tuning parameters.
-- `tests/` contains unit tests for tracking and analytics.
+- `main.py` and `smart_vision/` preserve the optional standalone desktop application.
+- `manage.py` starts Django management commands; `config/` contains settings, URLs, ASGI and WSGI entry points.
+- `accounts/` implements Django-authenticated user profiles and account workflows.
+- `detection/` contains persisted session/media models, upload validation, the OpenCV frame processor and the `aiortc` WebRTC peer lifecycle.
+- `dashboard/` provides owner-scoped metrics and recent activity.
+- `templates/` and `static/` contain the responsive Django UI and browser WebRTC client.
+- `tests/` contains desktop and Django unit/integration tests. WebRTC integration uses a synthetic source, so no physical webcam is required for tests.
+
+### Video flow
+
+```text
+Browser getUserMedia
+  -> WebRTC offer via authenticated Django ASGI endpoint
+  -> aiortc receives frames
+  -> OpenCV Haar Cascade + centroid tracking
+  -> annotated video returned over WebRTC
+  -> aggregated session data stored in Django ORM/MySQL
+```
 
 ## Project structure
 
 ```text
 smart_vision_project/
 │
+├── manage.py
 ├── main.py
 ├── requirements.txt
 ├── README.md
 ├── .gitignore
-│
+├── .env.example
+├── config/
+│   ├── settings.py
+│   ├── urls.py
+│   ├── asgi.py
+│   └── wsgi.py
+├── accounts/
+├── dashboard/
+├── detection/
 ├── smart_vision/
 │   ├── __init__.py
 │   ├── app.py
@@ -58,7 +84,9 @@ smart_vision_project/
 ├── tests/
 │   ├── test_analytics.py
 │   └── test_tracker.py
-│
+├── templates/
+├── static/
+├── media/                    # Local private uploads; ignored by Git
 └── outputs/
     ├── screenshots/
     ├── recordings/
@@ -67,12 +95,13 @@ smart_vision_project/
 
 ## Requirements
 
-- Python 3.9 or newer
+- Python 3.10 or newer
 - Webcam
 - Windows, macOS or Linux
-- OpenCV
+- OpenCV (provided by `requirements.txt`)
+- MySQL 8+ for production; development/test SQLite fallback is available
 
-## Setup (Windows PowerShell)
+## Desktop mode setup (Windows PowerShell)
 
 ```powershell
 # 1. Open the project folder
@@ -105,7 +134,98 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 .\.venv\Scripts\Activate.ps1
 ```
 
-## Keyboard controls
+## Web application setup (Windows PowerShell)
+
+The browser application uses Uvicorn/ASGI for its long-lived WebRTC peer
+connections. `python manage.py runserver` is not the recommended server for
+live video.
+
+1. Install MySQL 8+ and create an application database and a dedicated user:
+
+   ```sql
+   CREATE DATABASE smart_vision_db
+     CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+   CREATE USER 'smart_vision_app'@'localhost'
+     IDENTIFIED BY 'REPLACE_WITH_A_STRONG_LOCAL_PASSWORD';
+   GRANT ALL PRIVILEGES ON smart_vision_db.* TO 'smart_vision_app'@'localhost';
+   ```
+
+2. Create and edit the local environment file. Do not commit it:
+
+   ```powershell
+   Copy-Item .env.example .env
+   python -c "import secrets; print(secrets.token_urlsafe(50))"
+   ```
+
+   Set the generated value as `SECRET_KEY` in `.env`, then set `DB_USER`,
+   `DB_PASSWORD`, `DB_HOST`, and the other database values for your MySQL
+   instance. The example uses a dedicated application account; do not use
+   MySQL's root account for the app. If MySQL is not available during local
+   development, set `DB_NAME=` in `.env` to select the SQLite development
+   fallback.
+
+3. Install packages, initialize the database, and create an administrator:
+
+   ```powershell
+   python -m pip install --upgrade pip
+   pip install -r requirements.txt
+   python manage.py check
+   python manage.py migrate
+   python manage.py createsuperuser
+   ```
+
+4. Start the ASGI server and open `http://127.0.0.1:8000/`:
+
+   ```powershell
+   uvicorn config.asgi:application --host 127.0.0.1 --port 8000 --reload
+   ```
+
+   The Django admin is at `/admin/`. Browser camera APIs allow localhost; a
+   deployed site must use HTTPS. The browser asks for camera permission, and
+   no camera is opened automatically.
+
+## Database and environment configuration
+
+`config/settings.py` reads `.env` through `python-dotenv`. The settings include
+MySQL database name, user, password, host, port, and connection lifetime.
+Production refuses to start without `SECRET_KEY` and `DB_NAME`. MySQL is the
+production database; SQLite is only a convenient local/test fallback when
+`DB_NAME` is empty.
+
+Important values in `.env.example`:
+
+| Variable | Purpose |
+|---|---|
+| `SECRET_KEY` | Django signing key; keep private and rotate deliberately |
+| `DEBUG` | `True` only for local development; set `False` in production |
+| `ALLOWED_HOSTS` | Comma-separated hostnames |
+| `CSRF_TRUSTED_ORIGINS` | Full HTTPS origins for cross-host proxy setups |
+| `DB_*` | MySQL connection settings |
+| `EMAIL_*` | SMTP settings for production password-reset emails |
+| `WEBRTC_STUN_SERVER` | STUN URL(s), comma-separated |
+| `WEBRTC_TURN_SERVER` | Optional TURN URL(s), comma-separated |
+| `WEBRTC_TURN_SECRET` | Shared secret for generating short-lived TURN credentials |
+| `WEBRTC_MAX_SESSIONS*` | Global and per-user live-stream limits |
+| `MAX_UPLOAD_SIZE` | Maximum recording upload size in bytes |
+
+## Tests and checks
+
+Run the Django tests (including a synthetic end-to-end aiortc video exchange),
+the standalone unit tests, and basic static checks:
+
+```powershell
+python manage.py check
+python manage.py makemigrations --check --dry-run
+python manage.py test
+python -m unittest discover -s tests -v
+node --check static/js/live_detection.js
+```
+
+The synthetic WebRTC test uses generated frames and does not require an
+attached physical webcam. MySQL connectivity and real-browser permission
+flows must be checked against the developer's configured database/browser.
+
+## Desktop keyboard controls
 
 | Key | Action |
 |---|---|
@@ -118,7 +238,7 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 | B | Toggle privacy blur |
 | H | Show/hide help |
 
-## Output files
+## Desktop output files
 
 - Screenshots: `outputs/screenshots/`
 - Recordings: `outputs/recordings/`
@@ -129,13 +249,64 @@ faces in a frame, total face detections, and the number of frames with at least
 one eye or smile-pattern detection. Report filenames include microseconds to
 avoid overwriting sessions started within the same second.
 
-## Configuration
+## Desktop configuration
 
 Edit `smart_vision/config.py` to change:
 
 - `CAMERA_INDEX = 0` (try `1` for another camera)
 - Face `scaleFactor`, `minNeighbors` and minimum size
 - Haar Cascade XML file paths (normally supplied by OpenCV)
+
+The web application uses `.env` and `config/settings.py`; it does not use
+`cv2.VideoCapture(0)`. Existing desktop output folders remain independent of
+web-app media storage.
+
+## Production deployment
+
+Use a persistent Linux VM or container platform that supports long-running
+ASGI processes and WebRTC UDP traffic. Pair it with a managed MySQL database,
+HTTPS reverse proxy, TURN service, and a private persistent media volume. A
+serverless host or a platform that blocks UDP is not suitable for this
+server-processed WebRTC design.
+
+On the host, configure secrets through the platform's secret manager (not Git)
+and set `DEBUG=False`, a generated `SECRET_KEY`, `ALLOWED_HOSTS`,
+`CSRF_TRUSTED_ORIGINS`, and the MySQL `DB_*` values. Behind a trusted TLS
+terminating proxy, set `USE_X_FORWARDED_PROTO=True` only if that proxy
+overwrites `X-Forwarded-Proto`. Set `SECURE_SSL_REDIRECT=True` and retain the
+production HSTS default only after HTTPS is working.
+
+Then run:
+
+```bash
+python -m pip install -r requirements.txt
+python manage.py check --deploy
+python manage.py migrate
+python manage.py collectstatic --noinput
+uvicorn config.asgi:application --host 0.0.0.0 --port 8000 --workers 1
+```
+
+Terminate TLS at the reverse proxy and forward requests to Uvicorn. Configure
+the firewall and proxy to allow WebRTC media traffic; provide a TURN URL and a
+Coturn-compatible shared `WEBRTC_TURN_SECRET` when peers cannot connect
+directly. The app creates short-lived TURN credentials; do not put permanent
+TURN credentials in browser code.
+
+Live peer objects are process-local. Keep one Uvicorn worker per instance and
+use sticky routing for the browser's signaling/close requests; do not increase
+worker count without moving peer lifecycle state to a shared media service.
+Mount `MEDIA_ROOT` on persistent private storage. Do not expose it as a public
+static directory: media downloads are owner-authorized Django views. Consider a
+private object-storage backend before horizontal scaling.
+
+After worker restarts, an operator may mark old active rows as failed:
+
+```bash
+python manage.py close_stale_sessions --older-than-minutes 1440
+```
+
+Schedule that command conservatively; it marks old sessions failed and should
+not be used with a cutoff shorter than the maximum expected live session.
 
 ## Troubleshooting
 
@@ -155,6 +326,28 @@ Edit `smart_vision/config.py` to change:
 **No smile detection**
 - Smile Haar Cascades can be inconsistent. Face the camera, use even lighting and adjust `SMILE_MIN_NEIGHBORS` in `smart_vision/config.py`.
 
+**Webcam permission is denied or unavailable**
+- Allow camera access in the browser and operating-system privacy settings.
+- Use `localhost` during development or HTTPS in deployment. Camera permission is granted by the visitor's browser; the server does not access a local camera.
+- Close other applications using the camera and reload the detection page.
+
+**WebRTC connection fails**
+- Check browser/server network access and firewall UDP rules.
+- Configure a TURN service with `WEBRTC_TURN_SERVER` and its shared `WEBRTC_TURN_SECRET`; STUN alone does not work on every NAT.
+- Use an ASGI server (`uvicorn config.asgi:application`), not a WSGI-only deployment.
+
+**MySQL authentication fails**
+- Confirm the service is running, the dedicated application user/password match `.env`, the database exists, and the user has privileges on that database.
+- Do not use the MySQL root account for the Django application.
+
+**Password reset emails do not arrive**
+- In local development, messages are printed to the console.
+- In production, configure `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `EMAIL_USE_TLS`, and `DEFAULT_FROM_EMAIL`.
+
+**Uploads are rejected**
+- Screenshots must be valid JPEG, PNG or WebP images and are limited to 15 MB.
+- Recordings must be valid WebM or MP4 files and cannot exceed `MAX_UPLOAD_SIZE`.
+
 ## Limitations and responsible use
 
 - This project does not identify people or verify identity.
@@ -163,25 +356,38 @@ Edit `smart_vision/config.py` to change:
 - Use the privacy blur option when recording or sharing demonstrations.
 - Get consent before recording other people and follow applicable privacy rules.
 
+## GitHub workflow
+
+The existing Git history and `origin` should be preserved. Confirm the branch
+and remote before committing; stage only intended source files. `.env`,
+database files, generated media, caches, and collected static output are
+ignored.
+
+```bash
+git status --short --branch
+git remote -v
+git add config accounts dashboard detection templates static requirements.txt .env.example README.md
+git status --short
+git commit -m "Add Django Smart Vision web application"
+git push origin main
+```
+
+Use separate commits for real, independently reviewable changes. Do not create
+empty commits or rewrite existing history to inflate the commit count.
+
 ## Suggested future improvements
 
-1. Replace Haar Cascades with a modern face detector such as MediaPipe or a YOLO face model.
-2. Add a proper graphical dashboard with charts and exportable reports.
-3. Add face landmark detection for more robust eye-region analysis.
-4. Add unit tests and a benchmark script.
-5. Package the application for desktop use.
+1. Replace Haar Cascades with a modern detector and benchmark accuracy/performance.
+2. Add a private cloud object-storage backend with lifecycle policies for media.
+3. Add optional email verification and configurable login rate limiting.
+4. Add browser-based accessibility improvements and localized UI strings.
+5. Add a dedicated SFU/media service for deployments requiring many concurrent streams.
 
 ## Resume description
 
 **Smart Vision – Real-Time Face, Eye & Smile Detection | Python, OpenCV, Computer Vision**
-- Developed a real-time webcam-based computer vision application using Haar Cascade classifiers.
-- Implemented face, eye and smile-pattern detection with region-of-interest processing and temporary centroid-based tracking IDs.
-- Added FPS monitoring, privacy blur, screenshot capture, video recording, keyboard controls and CSV session analytics.
+- Built a Python/OpenCV desktop application and a Django web application for real-time face, eye and smile-pattern detection.
+- Integrated browser webcam capture with aiortc/WebRTC and server-side Haar Cascade processing, temporary centroid tracking, FPS monitoring and privacy blur.
+- Implemented Django authentication, MySQL-ready session analytics, owner-scoped screenshot/recording storage, dashboard visualizations and CSV exports.
 
-## GitHub commit suggestion
-
-```bash
-git add .
-git commit -m "Build Smart Vision real-time face and feature detection system"
-git push origin main
-```
+**Deployment status:** The repository contains deployment configuration guidance, but no public instance has been deployed. A final live URL requires a hosting provider, domain, TURN service, and configured MySQL credentials.
