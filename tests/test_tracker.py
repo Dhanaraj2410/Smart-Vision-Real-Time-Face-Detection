@@ -1,0 +1,26 @@
+import unittest
+
+from smart_vision.tracker import CentroidTracker
+
+
+class CentroidTrackerTests(unittest.TestCase):
+    def test_ids_follow_nearby_faces_when_detection_order_changes(self):
+        tracker = CentroidTracker(max_distance=30)
+        first = tracker.update([(0, 0, 10, 10), (100, 0, 10, 10)])
+        second = tracker.update([(102, 0, 10, 10), (2, 0, 10, 10)])
+
+        self.assertEqual(first, {0: 1, 1: 2})
+        self.assertEqual(second, {0: 2, 1: 1})
+
+    def test_new_id_is_allocated_after_a_detection_disappears(self):
+        tracker = CentroidTracker()
+        first = tracker.update([(0, 0, 10, 10)])
+        tracker.update([])
+        next_detection = tracker.update([(0, 0, 10, 10)])
+
+        self.assertEqual(first[0], 1)
+        self.assertEqual(next_detection[0], 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
