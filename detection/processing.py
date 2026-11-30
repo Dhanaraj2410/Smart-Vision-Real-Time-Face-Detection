@@ -23,7 +23,7 @@ class VisionFrameProcessor:
         privacy_enabled,
     ):
         frame_height, frame_width = frame.shape[:2]
-        scale = min(1.0, 1280 / frame_width, 720 / frame_height)
+        scale = min(1.0, 640 / frame_width, 480 / frame_height)
         if scale < 1:
             frame = cv2.resize(
                 frame,

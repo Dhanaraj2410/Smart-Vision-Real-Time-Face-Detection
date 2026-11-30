@@ -52,6 +52,23 @@ from .streaming import (
 logger = logging.getLogger(__name__)
 MAX_SIGNALING_BYTES = 1024 * 1024
 SESSION_HISTORY_PAGE_SIZE = 25
+ICE_GATHERING_TIMEOUT = 20
+
+
+async def wait_for_ice_gathering(peer, timeout=ICE_GATHERING_TIMEOUT):
+    if peer.iceGatheringState == "complete":
+        return
+    done = asyncio.Event()
+
+    @peer.on("icegatheringstatechange")
+    def on_change():
+        if peer.iceGatheringState == "complete":
+            done.set()
+
+    try:
+        await asyncio.wait_for(done.wait(), timeout=timeout)
+    except asyncio.TimeoutError:
+        logger.warning("WebRTC ICE gathering did not complete within %ss.", timeout)
 
 
 def live(request):
@@ -399,6 +416,7 @@ async def webrtc_offer(request):
             )
         answer = await peer.createAnswer()
         await peer.setLocalDescription(answer)
+        await wait_for_ice_gathering(peer)
     except (ValueError, RuntimeError, OSError):
         logger.exception(
             "WebRTC negotiation failed for session %s",

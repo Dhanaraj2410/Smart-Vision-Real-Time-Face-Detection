@@ -100,6 +100,9 @@ class ProcessedVideoTrack(MediaStreamTrack):
         self.session = session
         self.last_stats_sent = 0.0
         self.last_record_saved = 0.0
+        self.frame_counter = 0
+        self.last_rendered = None
+        self.last_stats = session.metrics.snapshot()
 
     async def recv(self):
         frame = await self.source_track.recv()
@@ -118,7 +121,7 @@ class ProcessedVideoTrack(MediaStreamTrack):
                 cv2.LINE_AA,
             )
             stats = self.session.metrics.snapshot()
-        else:
+        elif self.frame_counter == 0 or self.last_rendered is None:
             rendered, current_stats = await asyncio.to_thread(
                 self.session.processor.process,
                 source,
@@ -129,10 +132,17 @@ class ProcessedVideoTrack(MediaStreamTrack):
             )
             self.session.metrics.update(current_stats)
             stats = self.session.metrics.snapshot()
+            self.last_rendered = rendered
+            self.last_stats = stats
             now = asyncio.get_running_loop().time()
             if now - self.last_record_saved >= 5:
                 await self.session.save_record(stats)
                 self.last_record_saved = now
+        else:
+            rendered = self.last_rendered
+            stats = self.last_stats
+
+        self.frame_counter = (self.frame_counter + 1) % 2
 
         self._send_stats(stats)
         output = VideoFrame.from_ndarray(rendered, format="bgr24")
