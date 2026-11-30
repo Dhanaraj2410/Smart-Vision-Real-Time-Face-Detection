@@ -156,6 +156,8 @@ class ProcessedVideoTrack(MediaStreamTrack):
                     "face_count": stats["face_count"],
                     "eye_count": stats["eye_count"],
                     "smile_count": stats["smile_count"],
+                    "peak_faces": stats["max_faces"],
+                    "frames_processed": stats["total_frames"],
                     "fps": round(stats["average_fps"], 1),
                 }
             )

@@ -6,6 +6,7 @@ import uuid
 from datetime import timedelta
 from fractions import Fraction
 from io import BytesIO, StringIO
+from types import SimpleNamespace
 
 from aiortc import MediaStreamTrack, RTCPeerConnection, RTCSessionDescription
 from av import VideoFrame
@@ -31,6 +32,7 @@ from .models import (
 )
 from .processing import VisionFrameProcessor
 from .streaming import (
+    ProcessedVideoTrack,
     SessionMetrics,
     StreamOptions,
     active_sessions,
@@ -748,6 +750,37 @@ class VideoProcessingTests(TestCase):
         self.assertEqual(snapshot["total_face_detections"], 3)
         self.assertEqual(snapshot["eye_detection_frames"], 1)
         self.assertEqual(snapshot["smile_detection_frames"], 1)
+
+    def test_live_stats_include_peak_faces_and_processed_frames(self):
+        class FakeChannel:
+            readyState = "open"
+
+            def send(self, message):
+                self.message = json.loads(message)
+
+        channel = FakeChannel()
+        track = SimpleNamespace(
+            session=SimpleNamespace(
+                options=SimpleNamespace(data_channel=channel),
+            ),
+            last_stats_sent=0.0,
+        )
+        stats = {
+            "face_count": 1,
+            "eye_count": 2,
+            "smile_count": 1,
+            "max_faces": 3,
+            "total_frames": 120,
+            "average_fps": 12.34,
+        }
+
+        async def send_stats():
+            ProcessedVideoTrack._send_stats(track, stats)
+
+        asyncio.run(send_stats())
+
+        self.assertEqual(channel.message["peak_faces"], 3)
+        self.assertEqual(channel.message["frames_processed"], 120)
 
     def test_controls_ignore_non_boolean_values(self):
         options = StreamOptions()
