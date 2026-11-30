@@ -34,7 +34,7 @@
 
   function setStatus(label, style = "secondary") {
     statusBadge.textContent = label;
-    statusBadge.className = `badge text-bg-${style}`;
+    statusBadge.className = `live-status live-status-${style}`;
   }
 
   function showMessage(message, type = "info") {
@@ -107,6 +107,7 @@
     dataChannel.send(
       JSON.stringify({
         type: "settings",
+        faces_enabled: settingsControls.faces_enabled.checked,
         eyes_enabled: settingsControls.eyes_enabled.checked,
         smiles_enabled: settingsControls.smiles_enabled.checked,
         privacy_enabled: settingsControls.privacy_enabled.checked,
@@ -120,6 +121,8 @@
       return;
     }
     document.getElementById("faceCount").textContent = message.face_count;
+    document.getElementById("eyeCount").textContent = message.eye_count;
+    document.getElementById("smileCount").textContent = message.smile_count;
     document.getElementById("fpsValue").textContent = Number(
       message.fps
     ).toFixed(1);
@@ -269,6 +272,8 @@
     paused = false;
     setStatus("Camera stopped");
     document.getElementById("faceCount").textContent = "0";
+    document.getElementById("eyeCount").textContent = "0";
+    document.getElementById("smileCount").textContent = "0";
     document.getElementById("fpsValue").textContent = "0.0";
   }
 

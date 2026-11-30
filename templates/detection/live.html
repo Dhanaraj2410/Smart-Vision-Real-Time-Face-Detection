@@ -2,37 +2,98 @@
 {% load static %}
 {% block title %}Live detection · Smart Vision{% endblock %}
 {% block content %}
-<div class="d-flex justify-content-between align-items-center mb-3">
-  <div><h1 class="h2 mb-1">Live detection</h1><p class="text-secondary mb-0">No account needed. Your browser will ask before accessing the camera.</p></div>
-  <span class="badge text-bg-secondary" id="connectionStatus">Camera stopped</span>
-</div>
-{% if ice_error %}<div class="alert alert-danger" role="alert">{{ ice_error }}</div>{% endif %}
-<div class="card">
-  <div class="card-body">
-    <div class="video-stage mb-3">
-      <video id="processedVideo" autoplay playsinline muted aria-label="Processed live camera video"></video>
-      <canvas id="captureCanvas" class="d-none"></canvas>
-      <div class="video-placeholder" id="videoPlaceholder">Start camera to begin a private detection session.</div>
+<div class="live-page">
+  <header class="live-page-header">
+    <div>
+      <p class="section-eyebrow mb-2">Smart Vision / Real-time analysis</p>
+      <h1 class="h2 mb-2">Live detection</h1>
+      <p class="live-page-lede mb-0">Private, browser-based face and feature detection. Your camera starts only when you choose.</p>
     </div>
-    <div class="d-flex flex-wrap gap-2 mb-3">
-      <button class="btn btn-primary" id="startCamera" type="button" {% if ice_error %}disabled{% endif %}>Start camera</button>
-      <button class="btn btn-outline-secondary" id="stopCamera" type="button" disabled>Stop camera</button>
-      <button class="btn btn-outline-secondary" id="pauseDetection" type="button" disabled>Pause</button>
-      <button class="btn btn-outline-primary" id="takeScreenshot" type="button" disabled>Screenshot</button>
-      <button class="btn btn-outline-danger" id="toggleRecording" type="button" disabled>Start recording</button>
+    <span class="live-status live-status-secondary" id="connectionStatus" role="status" aria-live="polite">Camera stopped</span>
+  </header>
+
+  {% if ice_error %}<div class="alert alert-danger" role="alert">{{ ice_error }}</div>{% endif %}
+
+  <section class="live-workspace" aria-label="Live detection workspace">
+    <div class="live-video-column">
+      <div class="live-section-heading">
+        <div>
+          <h2 class="h5 mb-1">Processed camera feed</h2>
+          <p class="text-secondary small mb-0">Video is analyzed on this server and returned to your browser.</p>
+        </div>
+        <span class="live-processing-label">Server-side detection</span>
+      </div>
+      <div class="video-stage live-video-stage">
+        <video id="processedVideo" autoplay playsinline muted aria-label="Processed live camera video"></video>
+        <canvas id="captureCanvas" class="d-none"></canvas>
+        <div class="video-placeholder" id="videoPlaceholder">Start camera to begin a private detection session.</div>
+      </div>
+      <div class="live-actions" aria-label="Camera actions">
+        <button class="btn btn-primary live-start-button" id="startCamera" type="button" {% if ice_error %}disabled{% endif %}>Start camera</button>
+        <button class="btn btn-outline-secondary" id="stopCamera" type="button" disabled>Stop camera</button>
+        <button class="btn btn-outline-secondary" id="pauseDetection" type="button" disabled>Pause</button>
+        <button class="btn btn-outline-primary" id="takeScreenshot" type="button" disabled>Screenshot</button>
+        <button class="btn btn-outline-danger" id="toggleRecording" type="button" disabled>Start recording</button>
+      </div>
     </div>
-    <div class="row g-2">
-      <div class="col-sm-3"><label class="form-check"><input class="form-check-input" id="facesEnabled" type="checkbox" checked> Face detection</label></div>
-      <div class="col-sm-3"><label class="form-check"><input class="form-check-input" id="eyesEnabled" type="checkbox" checked> Eye detection</label></div>
-      <div class="col-sm-3"><label class="form-check"><input class="form-check-input" id="smilesEnabled" type="checkbox" checked> Smile detection</label></div>
-      <div class="col-sm-3"><label class="form-check"><input class="form-check-input" id="privacyEnabled" type="checkbox"> Privacy blur</label></div>
-      <div class="col-sm-3"><span>Faces: <strong id="faceCount" aria-live="polite" aria-atomic="true">0</strong></span></div>
-      <div class="col-sm-3"><span>FPS: <strong id="fpsValue" aria-live="polite" aria-atomic="true">0.0</strong></span></div>
-    </div>
-    <div class="alert alert-info mt-3 mb-0" role="note">
-      Camera access requires your permission and HTTPS outside localhost. Video is streamed to the server for detection while active; session analytics are saved for this browser. Screenshots and recordings are uploaded to your private gallery only when you choose those controls, and can be deleted there.
-    </div>
-  </div>
+
+    <aside class="live-sidebar">
+      <section class="live-panel" aria-labelledby="metricsHeading">
+        <div class="live-section-heading">
+          <div>
+            <h2 class="h5 mb-1" id="metricsHeading">Live metrics</h2>
+            <p class="text-secondary small mb-0">Detections in the latest processed frame</p>
+          </div>
+        </div>
+        <div class="live-metric-grid">
+          <div class="live-metric">
+            <span class="live-metric-label">Faces</span>
+            <strong class="live-metric-value" id="faceCount" aria-live="polite" aria-atomic="true">0</strong>
+          </div>
+          <div class="live-metric">
+            <span class="live-metric-label">Eyes</span>
+            <strong class="live-metric-value" id="eyeCount" aria-live="polite" aria-atomic="true">0</strong>
+          </div>
+          <div class="live-metric">
+            <span class="live-metric-label">Smile patterns</span>
+            <strong class="live-metric-value" id="smileCount" aria-live="polite" aria-atomic="true">0</strong>
+          </div>
+          <div class="live-metric">
+            <span class="live-metric-label">Processing rate</span>
+            <strong class="live-metric-value"><span id="fpsValue" aria-live="polite" aria-atomic="true">0.0</span><span class="live-metric-unit"> FPS</span></strong>
+          </div>
+        </div>
+        <p class="live-metric-hint mb-0">Counts can return to zero when features are out of frame, obscured, or not detected. Smile patterns are not an emotion measurement.</p>
+      </section>
+
+      <section class="live-panel" aria-labelledby="settingsHeading">
+        <h2 class="h5 mb-3" id="settingsHeading">Detection settings</h2>
+        <div class="live-settings">
+          <label class="live-setting" for="facesEnabled">
+            <input class="form-check-input" id="facesEnabled" type="checkbox" checked>
+            <span><span class="live-setting-title">Face detection</span><span class="live-setting-description">Locate faces and temporary tracking IDs</span></span>
+          </label>
+          <label class="live-setting" for="eyesEnabled">
+            <input class="form-check-input" id="eyesEnabled" type="checkbox" checked>
+            <span><span class="live-setting-title">Eye detection</span><span class="live-setting-description">Detect visible eyes within each face</span></span>
+          </label>
+          <label class="live-setting" for="smilesEnabled">
+            <input class="form-check-input" id="smilesEnabled" type="checkbox" checked>
+            <span><span class="live-setting-title">Smile detection</span><span class="live-setting-description">Find visible smile-like patterns</span></span>
+          </label>
+          <label class="live-setting" for="privacyEnabled">
+            <input class="form-check-input" id="privacyEnabled" type="checkbox">
+            <span><span class="live-setting-title">Privacy blur</span><span class="live-setting-description">Pixelate detected face regions</span></span>
+          </label>
+        </div>
+      </section>
+
+      <div class="live-privacy-note" role="note">
+        <strong>Your privacy</strong>
+        <p class="mb-0">Camera access requires your permission. Video is streamed only while a session is active. Screenshots and recordings are saved to your private gallery only when you choose those controls.</p>
+      </div>
+    </aside>
+  </section>
 </div>
 <div class="toast-container position-fixed bottom-0 end-0 p-3" id="toastContainer" aria-live="polite"></div>
 {% endblock %}

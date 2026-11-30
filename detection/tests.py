@@ -21,6 +21,7 @@ from django.test import AsyncClient, TestCase, TransactionTestCase, override_set
 from django.urls import reverse
 from django.utils import timezone
 
+from smart_vision.detector import VisionDetector
 from .middleware import VisitorIdentityMiddleware
 from .models import (
     DetectionSession,
@@ -72,6 +73,14 @@ class DetectionDataTests(TestCase):
             average_fps=10.0,
             status=DetectionSession.Status.COMPLETED,
         )
+
+    def test_live_page_exposes_face_eye_and_smile_counts(self):
+        response = self.client.get(reverse("detection:live"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'id="faceCount"')
+        self.assertContains(response, 'id="eyeCount"')
+        self.assertContains(response, 'id="smileCount"')
 
     def test_dashboard_aggregates_only_this_visitors_sessions(self):
         response = self.client.get(reverse("dashboard:home"))
@@ -675,6 +684,58 @@ class VideoProcessingTests(TestCase):
         self.assertEqual(disabled_stats["face_count"], 0)
         self.assertEqual(disabled_stats["eye_count"], 0)
         self.assertEqual(disabled_stats["smile_count"], 0)
+
+    def test_detector_falls_back_to_eyeglasses_cascade_when_needed(self):
+        class FakeCascade:
+            def __init__(self, detections):
+                self.detections = detections
+                self.calls = 0
+
+            def detectMultiScale(self, _frame, **_options):
+                self.calls += 1
+                return self.detections
+
+        detector = VisionDetector()
+        detector.face = FakeCascade([(10, 10, 80, 80)])
+        detector.eye = FakeCascade([])
+        detector.eye_with_glasses = FakeCascade([(20, 20, 12, 12)])
+        detector.smile = FakeCascade([])
+
+        results = detector.analyze(
+            np.zeros((120, 120, 3), dtype=np.uint8),
+            detect_eyes=True,
+            detect_smiles=False,
+        )
+
+        self.assertEqual(results[0]["eyes"], [(20, 20, 12, 12)])
+        self.assertEqual(detector.eye.calls, 1)
+        self.assertEqual(detector.eye_with_glasses.calls, 1)
+
+    def test_detector_falls_back_to_alternate_frontal_face_cascade(self):
+        class FakeCascade:
+            def __init__(self, detections):
+                self.detections = detections
+                self.calls = 0
+
+            def detectMultiScale(self, _frame, **_options):
+                self.calls += 1
+                return self.detections
+
+        detector = VisionDetector()
+        detector.face = FakeCascade([])
+        detector.alternate_face = FakeCascade([(10, 10, 80, 80)])
+        detector.eye = FakeCascade([])
+        detector.eye_with_glasses = FakeCascade([])
+        detector.smile = FakeCascade([])
+
+        results = detector.analyze(
+            np.zeros((120, 120, 3), dtype=np.uint8),
+            detect_eyes=False,
+            detect_smiles=False,
+        )
+
+        self.assertEqual(results[0]["box"], (10, 10, 80, 80))
+        self.assertEqual(detector.alternate_face.calls, 1)
 
     def test_aggregate_metrics_count_feature_frames_once(self):
         metrics = SessionMetrics()
