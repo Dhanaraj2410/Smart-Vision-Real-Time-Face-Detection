@@ -12,6 +12,14 @@ class CentroidTrackerTests(unittest.TestCase):
         self.assertEqual(first, {0: 1, 1: 2})
         self.assertEqual(second, {0: 2, 1: 1})
 
+    def test_matching_prefers_the_closest_available_face_pair(self):
+        tracker = CentroidTracker(max_distance=20)
+        tracker.update([(-1, -1, 2, 2), (9, -1, 2, 2)])
+
+        updated = tracker.update([(6, -1, 2, 2), (11, -1, 2, 2)])
+
+        self.assertEqual(updated, {0: 1, 1: 2})
+
     def test_new_id_is_allocated_after_a_detection_disappears(self):
         tracker = CentroidTracker()
         first = tracker.update([(0, 0, 10, 10)])
