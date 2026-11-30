@@ -28,7 +28,7 @@ A computer-vision application with both a standalone Python/OpenCV desktop mode 
 - A signed, HttpOnly browser identifier scopes session analytics and saved media; it is not a user account
 - Django admin remains separately available at `/admin/` for authorized maintenance
 - Browser webcam permission through `getUserMedia()` and server-side video processing with `aiortc`
-- Live face, eye and smile-pattern detection with temporary tracking IDs and FPS statistics
+- Live face, eye and smile-pattern detection with temporary tracking IDs, processing FPS, peak faces and processed-frame totals
 - Face/eye/smile detection toggles, pause/resume, privacy blur, screenshot and recording controls
 - Visitor-scoped session history with status/date filters, metric sorting, pagination, range summaries, and filtered CSV export
 - Private, visitor-checked screenshot and recording views with upload validation, deletion, and no-store/nosniff response headers
