@@ -83,6 +83,8 @@ class DetectionDataTests(TestCase):
         self.assertContains(response, 'id="faceCount"')
         self.assertContains(response, 'id="eyeCount"')
         self.assertContains(response, 'id="smileCount"')
+        self.assertContains(response, 'id="peakFaceCount"')
+        self.assertContains(response, 'id="framesProcessed"')
 
     def test_dashboard_aggregates_only_this_visitors_sessions(self):
         response = self.client.get(reverse("dashboard:home"))

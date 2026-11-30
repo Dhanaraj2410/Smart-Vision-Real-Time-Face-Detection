@@ -42,7 +42,7 @@
         <div class="live-section-heading">
           <div>
             <h2 class="h5 mb-1" id="metricsHeading">Live metrics</h2>
-            <p class="text-secondary small mb-0">Detections in the latest processed frame</p>
+            <p class="text-secondary small mb-0">Latest frame and session totals</p>
           </div>
         </div>
         <div class="live-metric-grid">
@@ -57,6 +57,14 @@
           <div class="live-metric">
             <span class="live-metric-label">Smile patterns</span>
             <strong class="live-metric-value" id="smileCount" aria-live="polite" aria-atomic="true">0</strong>
+          </div>
+          <div class="live-metric">
+            <span class="live-metric-label">Peak faces</span>
+            <strong class="live-metric-value" id="peakFaceCount" aria-live="polite" aria-atomic="true">0</strong>
+          </div>
+          <div class="live-metric">
+            <span class="live-metric-label">Frames processed</span>
+            <strong class="live-metric-value" id="framesProcessed" aria-live="polite" aria-atomic="true">0</strong>
           </div>
           <div class="live-metric">
             <span class="live-metric-label">Processing rate</span>

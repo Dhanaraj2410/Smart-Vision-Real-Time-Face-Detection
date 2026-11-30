@@ -123,6 +123,8 @@
     document.getElementById("faceCount").textContent = message.face_count;
     document.getElementById("eyeCount").textContent = message.eye_count;
     document.getElementById("smileCount").textContent = message.smile_count;
+    document.getElementById("peakFaceCount").textContent = message.peak_faces;
+    document.getElementById("framesProcessed").textContent = message.frames_processed;
     document.getElementById("fpsValue").textContent = Number(
       message.fps
     ).toFixed(1);
@@ -274,6 +276,8 @@
     document.getElementById("faceCount").textContent = "0";
     document.getElementById("eyeCount").textContent = "0";
     document.getElementById("smileCount").textContent = "0";
+    document.getElementById("peakFaceCount").textContent = "0";
+    document.getElementById("framesProcessed").textContent = "0";
     document.getElementById("fpsValue").textContent = "0.0";
   }
 
