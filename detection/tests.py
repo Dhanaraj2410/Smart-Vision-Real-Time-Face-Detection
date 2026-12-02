@@ -26,6 +26,7 @@ from django.utils import timezone
 from smart_vision.detector import VisionDetector
 from .middleware import VisitorIdentityMiddleware
 from .models import (
+    DetectionRecord,
     DetectionSession,
     SavedRecording,
     SavedScreenshot,
@@ -295,6 +296,26 @@ class DetectionDataTests(TestCase):
         )
 
         self.assertEqual(response.status_code, 404)
+
+    def test_session_detail_paginates_detection_samples(self):
+        DetectionRecord.objects.bulk_create(
+            [
+                DetectionRecord(session=self.session, face_count=index)
+                for index in range(51)
+            ]
+        )
+
+        response = self.client.get(
+            reverse(
+                "detection:session_detail",
+                args=(self.session.session_id,),
+            ),
+            {"records_page": "2"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["records_page"].number, 2)
+        self.assertEqual(len(response.context["records"]), 1)
 
     def test_csv_export_is_scoped_to_the_visitor(self):
         own_export = self.client.get(

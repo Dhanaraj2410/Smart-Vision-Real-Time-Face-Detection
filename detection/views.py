@@ -53,6 +53,7 @@ logger = logging.getLogger(__name__)
 MAX_SIGNALING_BYTES = 1024 * 1024
 SESSION_HISTORY_PAGE_SIZE = 25
 GALLERY_PAGE_SIZE = 12
+SESSION_SAMPLE_PAGE_SIZE = 50
 ICE_GATHERING_TIMEOUT = 20
 
 
@@ -187,12 +188,17 @@ def session_detail(request, session_id):
         visitor_sessions(request.visitor_id),
         session_id=session_id,
     )
+    records_page = Paginator(
+        session.records.all(),
+        SESSION_SAMPLE_PAGE_SIZE,
+    ).get_page(request.GET.get("records_page"))
     return render(
         request,
         "detection/session_detail.html",
         {
             "session": session,
-            "records": session.records.all(),
+            "records": records_page.object_list,
+            "records_page": records_page,
             "screenshots": session.screenshots.all(),
             "recordings": session.recordings.all(),
         },
