@@ -54,7 +54,17 @@
         {% endif %}
       </td>
     </tr>
-  {% empty %}<tr><td class="text-secondary py-4 text-center" colspan="7">No detection sessions yet.</td></tr>{% endfor %}</tbody>
+  {% empty %}
+    <tr>
+      <td class="text-secondary py-4 text-center" colspan="7">
+        {% if request.GET.status or request.GET.start_date or request.GET.end_date %}
+          No sessions match these filters. <a href="{% url 'detection:history' %}">Clear filters</a>
+        {% else %}
+          No detection sessions yet.
+        {% endif %}
+      </td>
+    </tr>
+  {% endfor %}</tbody>
   </table>
 </div></div>
 {% if page_obj.paginator.num_pages > 1 %}

@@ -198,6 +198,16 @@ class DetectionDataTests(TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertFalse(response.context["sessions"].exists())
 
+    def test_history_explains_when_filters_match_no_sessions(self):
+        response = self.client.get(
+            reverse("detection:history"),
+            {"status": DetectionSession.Status.ACTIVE},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "No sessions match these filters.")
+        self.assertContains(response, "Clear filters")
+
     def test_history_date_range_summarizes_only_matching_visitor_sessions(self):
         old_session = DetectionSession.objects.create(
             visitor=self.visitor,
