@@ -879,6 +879,66 @@ class VideoProcessingTests(TestCase):
         self.assertEqual(channel.message["peak_faces"], 3)
         self.assertEqual(channel.message["frames_processed"], 120)
 
+    def test_paused_privacy_mode_still_processes_faces_for_blurring(self):
+        frame = VideoFrame.from_ndarray(
+            np.zeros((16, 16, 3), dtype=np.uint8),
+            format="bgr24",
+        )
+        frame.pts = 0
+        frame.time_base = Fraction(1, 30)
+
+        class FakeSource:
+            async def recv(self):
+                return frame
+
+        class FakeProcessor:
+            def __init__(self):
+                self.options = None
+
+            def process(
+                self,
+                source,
+                faces_enabled,
+                eyes_enabled,
+                smiles_enabled,
+                privacy_enabled,
+            ):
+                self.options = (
+                    faces_enabled,
+                    eyes_enabled,
+                    smiles_enabled,
+                    privacy_enabled,
+                )
+                return np.full_like(source, 127), {}
+
+        processor = FakeProcessor()
+        source = FakeSource()
+        session = SimpleNamespace(
+            options=SimpleNamespace(
+                paused=True,
+                privacy_enabled=True,
+                faces_enabled=False,
+                eyes_enabled=True,
+                smiles_enabled=True,
+                data_channel=None,
+            ),
+            metrics=SimpleNamespace(snapshot=lambda: {}),
+            processor=processor,
+        )
+
+        async def receive():
+            with patch("detection.streaming.relay.subscribe", return_value=source):
+                track = ProcessedVideoTrack(source, session)
+                return await track.recv()
+
+        result = asyncio.run(receive())
+
+        self.assertEqual(processor.options, (True, False, False, True))
+        np.testing.assert_array_equal(
+            result.to_ndarray(format="bgr24"),
+            np.full((16, 16, 3), 127, dtype=np.uint8),
+        )
+
     def test_controls_ignore_non_boolean_values(self):
         options = StreamOptions()
 

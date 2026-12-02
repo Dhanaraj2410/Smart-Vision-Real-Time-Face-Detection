@@ -109,7 +109,17 @@ class ProcessedVideoTrack(MediaStreamTrack):
         source = frame.to_ndarray(format="bgr24")
 
         if self.session.options.paused:
-            rendered = source.copy()
+            if self.session.options.privacy_enabled:
+                rendered, _ = await asyncio.to_thread(
+                    self.session.processor.process,
+                    source,
+                    True,
+                    False,
+                    False,
+                    True,
+                )
+            else:
+                rendered = source.copy()
             cv2.putText(
                 rendered,
                 "PAUSED",
