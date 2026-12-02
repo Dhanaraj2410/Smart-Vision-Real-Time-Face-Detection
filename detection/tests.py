@@ -121,6 +121,14 @@ class DetectionDataTests(TestCase):
             response.context["comparison_sessions"],
             (self.session, second_session),
         )
+        self.assertEqual(
+            response.context["comparison_deltas"]["total_face_detections"],
+            8,
+        )
+        self.assertEqual(
+            response.context["comparison_deltas"]["average_fps"],
+            -4.5,
+        )
         self.assertContains(response, "Frames with eye detections")
         self.assertContains(response, "15.5")
 

@@ -46,11 +46,31 @@ def home(request):
         require_comparison="compare" in request.GET,
     )
     comparison_sessions = None
+    comparison_deltas = None
     if comparison_form.is_valid():
         first_session = comparison_form.cleaned_data["first_session"]
         second_session = comparison_form.cleaned_data["second_session"]
         if first_session and second_session:
             comparison_sessions = (first_session, second_session)
+            comparison_deltas = {
+                "total_frames": second_session.total_frames - first_session.total_frames,
+                "total_face_detections": (
+                    second_session.total_face_detections
+                    - first_session.total_face_detections
+                ),
+                "max_faces": second_session.max_faces - first_session.max_faces,
+                "average_fps": (
+                    second_session.average_fps - first_session.average_fps
+                ),
+                "eye_detection_frames": (
+                    second_session.eye_detection_frames
+                    - first_session.eye_detection_frames
+                ),
+                "smile_detection_frames": (
+                    second_session.smile_detection_frames
+                    - first_session.smile_detection_frames
+                ),
+            }
 
     totals = sessions.aggregate(
         session_count=Count("pk"),
@@ -113,6 +133,7 @@ def home(request):
             "recent_recordings": recordings[:4],
             "comparison_form": comparison_form,
             "comparison_sessions": comparison_sessions,
+            "comparison_deltas": comparison_deltas,
         },
     )
 

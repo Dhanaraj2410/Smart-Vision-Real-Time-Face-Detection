@@ -60,16 +60,17 @@
               {% for session in comparison_sessions %}
                 <th scope="col">{{ session.started_at|date:"M j, Y H:i" }}</th>
               {% endfor %}
+              <th scope="col">Difference (second - first)</th>
             </tr>
           </thead>
           <tbody>
-            <tr><th scope="row">Status</th>{% for session in comparison_sessions %}<td>{{ session.get_status_display }}</td>{% endfor %}</tr>
-            <tr><th scope="row">Processed frames</th>{% for session in comparison_sessions %}<td>{{ session.total_frames }}</td>{% endfor %}</tr>
-            <tr><th scope="row">Face detections</th>{% for session in comparison_sessions %}<td>{{ session.total_face_detections }}</td>{% endfor %}</tr>
-            <tr><th scope="row">Peak faces in a frame</th>{% for session in comparison_sessions %}<td>{{ session.max_faces }}</td>{% endfor %}</tr>
-            <tr><th scope="row">Average FPS</th>{% for session in comparison_sessions %}<td>{{ session.average_fps|floatformat:1 }}</td>{% endfor %}</tr>
-            <tr><th scope="row">Frames with eye detections</th>{% for session in comparison_sessions %}<td>{{ session.eye_detection_frames }}</td>{% endfor %}</tr>
-            <tr><th scope="row">Frames with smile patterns</th>{% for session in comparison_sessions %}<td>{{ session.smile_detection_frames }}</td>{% endfor %}</tr>
+            <tr><th scope="row">Status</th>{% for session in comparison_sessions %}<td>{{ session.get_status_display }}</td>{% endfor %}<td>-</td></tr>
+            <tr><th scope="row">Processed frames</th>{% for session in comparison_sessions %}<td>{{ session.total_frames }}</td>{% endfor %}<td>{{ comparison_deltas.total_frames }}</td></tr>
+            <tr><th scope="row">Face detections</th>{% for session in comparison_sessions %}<td>{{ session.total_face_detections }}</td>{% endfor %}<td>{{ comparison_deltas.total_face_detections }}</td></tr>
+            <tr><th scope="row">Peak faces in a frame</th>{% for session in comparison_sessions %}<td>{{ session.max_faces }}</td>{% endfor %}<td>{{ comparison_deltas.max_faces }}</td></tr>
+            <tr><th scope="row">Average FPS</th>{% for session in comparison_sessions %}<td>{{ session.average_fps|floatformat:1 }}</td>{% endfor %}<td>{{ comparison_deltas.average_fps|floatformat:1 }}</td></tr>
+            <tr><th scope="row">Frames with eye detections</th>{% for session in comparison_sessions %}<td>{{ session.eye_detection_frames }}</td>{% endfor %}<td>{{ comparison_deltas.eye_detection_frames }}</td></tr>
+            <tr><th scope="row">Frames with smile patterns</th>{% for session in comparison_sessions %}<td>{{ session.smile_detection_frames }}</td>{% endfor %}<td>{{ comparison_deltas.smile_detection_frames }}</td></tr>
           </tbody>
         </table>
       </div>
