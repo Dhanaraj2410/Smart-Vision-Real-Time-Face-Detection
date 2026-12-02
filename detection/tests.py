@@ -311,6 +311,7 @@ class DetectionDataTests(TestCase):
         )
 
         self.assertEqual(own_export.status_code, 200)
+        self.assertTrue(own_export.content.startswith(b"\xef\xbb\xbf"))
         self.assertIn("Total face detections,3", own_export.content.decode())
         self.assertEqual(foreign_export.status_code, 404)
 
@@ -321,7 +322,8 @@ class DetectionDataTests(TestCase):
         )
 
         self.assertEqual(response.status_code, 200)
-        rows = list(csv.reader(response.content.decode().splitlines()))
+        self.assertTrue(response.content.startswith(b"\xef\xbb\xbf"))
+        rows = list(csv.reader(response.content.decode("utf-8-sig").splitlines()))
         self.assertEqual(len(rows), 2)
         self.assertEqual(rows[1][0], str(self.session.session_id))
         self.assertNotIn(str(self.other_session.session_id), response.content.decode())

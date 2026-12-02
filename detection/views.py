@@ -145,7 +145,7 @@ def export_history_csv(request):
         request.visitor_id,
         filter_form.cleaned_data,
     )
-    response = HttpResponse(content_type="text/csv; charset=utf-8")
+    response = HttpResponse("\ufeff", content_type="text/csv; charset=utf-8")
     response["Content-Disposition"] = (
         'attachment; filename="smart-vision-session-history.csv"'
     )
@@ -200,7 +200,7 @@ def export_session_csv(request, session_id):
         visitor_sessions(request.visitor_id),
         session_id=session_id,
     )
-    response = HttpResponse(content_type="text/csv; charset=utf-8")
+    response = HttpResponse("\ufeff", content_type="text/csv; charset=utf-8")
     response["Content-Disposition"] = (
         f'attachment; filename="smart-vision-{session.session_id}.csv"'
     )
