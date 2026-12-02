@@ -4,6 +4,7 @@ from django.contrib import admin
 from django.db import DatabaseError, connections
 from django.http import JsonResponse
 from django.urls import include, path
+from django.views.decorators.http import require_GET
 
 from dashboard.views import server_error
 
@@ -12,10 +13,12 @@ handler500 = server_error
 logger = logging.getLogger(__name__)
 
 
+@require_GET
 def health_check(request):
     return JsonResponse({"status": "ok"})
 
 
+@require_GET
 def readiness_check(request):
     try:
         with connections["default"].cursor() as cursor:

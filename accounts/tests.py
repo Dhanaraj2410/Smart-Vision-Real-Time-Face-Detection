@@ -15,6 +15,10 @@ User = get_user_model()
 
 
 class PublicAccountRouteTests(TestCase):
+    def test_health_checks_only_accept_get_requests(self):
+        self.assertEqual(self.client.post("/healthz/").status_code, 405)
+        self.assertEqual(self.client.post("/readyz/").status_code, 405)
+
     def test_readiness_check_reports_database_availability(self):
         connection = MagicMock()
         with patch("config.urls.connections", {"default": connection}):
