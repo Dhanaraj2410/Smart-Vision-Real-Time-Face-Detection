@@ -568,7 +568,6 @@ def delete_screenshot(request, pk):
         user__isnull=True,
     )
     session_id = screenshot.session.session_id
-    screenshot.image.delete(save=False)
     screenshot.delete()
     messages.success(request, "Screenshot deleted.")
     return redirect("detection:session_detail", session_id=session_id)
@@ -582,7 +581,6 @@ def delete_recording(request, pk):
         visitor_id=request.visitor_id,
         user__isnull=True,
     )
-    recording.video.delete(save=False)
     session_id = recording.session.session_id
     recording.delete()
     messages.success(request, "Recording deleted.")

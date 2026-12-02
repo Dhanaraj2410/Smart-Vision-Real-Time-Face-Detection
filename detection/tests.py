@@ -7,6 +7,7 @@ from datetime import timedelta
 from fractions import Fraction
 from io import BytesIO, StringIO
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from aiortc import MediaStreamTrack, RTCPeerConnection, RTCSessionDescription
 from av import VideoFrame
@@ -505,6 +506,27 @@ class ScreenshotUploadTests(TestCase):
             "same-origin",
         )
         response.close()
+
+    def test_deleting_media_removes_its_file_once(self):
+        screenshot = SavedScreenshot.objects.create(
+            visitor=self.visitor,
+            session=self.session,
+            image=SimpleUploadedFile(
+                "capture.jpg",
+                b"image",
+            ),
+        )
+        storage = screenshot.image.storage
+        image_name = screenshot.image.name
+
+        with patch.object(storage, "delete", wraps=storage.delete) as delete_file:
+            response = self.client.post(
+                reverse("detection:delete_screenshot", args=(screenshot.pk,))
+            )
+
+        self.assertEqual(response.status_code, 302)
+        delete_file.assert_called_once_with(image_name)
+        self.assertFalse(storage.exists(image_name))
 
     def test_invalid_recording_bytes_are_rejected(self):
         from .forms import RecordingUploadForm
