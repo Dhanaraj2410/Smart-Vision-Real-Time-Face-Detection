@@ -1,4 +1,7 @@
+import logging
+
 from django.contrib import admin
+from django.db import DatabaseError, connections
 from django.http import JsonResponse
 from django.urls import include, path
 
@@ -6,9 +9,20 @@ from dashboard.views import server_error
 
 
 handler500 = server_error
+logger = logging.getLogger(__name__)
 
 
 def health_check(request):
+    return JsonResponse({"status": "ok"})
+
+
+def readiness_check(request):
+    try:
+        with connections["default"].cursor() as cursor:
+            cursor.execute("SELECT 1")
+    except DatabaseError:
+        logger.exception("Readiness check could not reach the database.")
+        return JsonResponse({"status": "unavailable"}, status=503)
     return JsonResponse({"status": "ok"})
 
 
@@ -17,4 +31,5 @@ urlpatterns = [
     path("", include("dashboard.urls")),
     path("detect/", include("detection.urls")),
     path("healthz/", health_check, name="health_check"),
+    path("readyz/", readiness_check, name="readiness_check"),
 ]

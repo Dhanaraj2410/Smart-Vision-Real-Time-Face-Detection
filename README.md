@@ -36,6 +36,7 @@ A computer-vision application with both a standalone Python/OpenCV desktop mode 
 - Visitor-selected media retention (manual, 30, 90, or 365 days); session analytics are retained
 - MySQL-backed production configuration using environment variables; SQLite is available only as a local development/test fallback
 - Django admin, health endpoint, upload/session limits and WebRTC session capacity limits
+- `/healthz/` liveness probe and `/readyz/` database readiness probe
 
 ## Architecture
 

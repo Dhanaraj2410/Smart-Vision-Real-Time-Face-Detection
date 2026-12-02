@@ -1,13 +1,33 @@
 import tempfile
+from unittest.mock import MagicMock, patch
 
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import OperationalError
 from django.test import TestCase, override_settings
 
 User = get_user_model()
 
 
 class PublicAccountRouteTests(TestCase):
+    def test_readiness_check_reports_database_availability(self):
+        connection = MagicMock()
+        with patch("config.urls.connections", {"default": connection}):
+            response = self.client.get("/readyz/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"status": "ok"})
+        connection.cursor.assert_called_once()
+
+    def test_readiness_check_returns_service_unavailable_on_database_error(self):
+        connection = MagicMock()
+        connection.cursor.side_effect = OperationalError("database unavailable")
+        with patch("config.urls.connections", {"default": connection}):
+            response = self.client.get("/readyz/")
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json(), {"status": "unavailable"})
+
     def test_public_detection_and_information_pages_load_without_an_account(self):
         for path in (
             "/",
