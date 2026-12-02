@@ -580,6 +580,38 @@ class VisitorGalleryTests(TestCase):
         visitor = VisitorIdentity.objects.get(visitor_id=visitor_id)
         self.assertEqual(visitor.media_retention_days, 30)
 
+    def test_gallery_paginates_screenshots_and_recordings_independently(self):
+        with tempfile.TemporaryDirectory() as media_root:
+            with override_settings(MEDIA_ROOT=media_root):
+                initial_response = self.client.get(reverse("detection:gallery"))
+                visitor, _ = VisitorIdentity.objects.get_or_create(
+                    visitor_id=initial_response.wsgi_request.visitor_id
+                )
+                session = DetectionSession.objects.create(visitor=visitor)
+                for _ in range(13):
+                    SavedScreenshot.objects.create(
+                        visitor=visitor,
+                        session=session,
+                        image=SimpleUploadedFile("capture.png", b"image"),
+                    )
+                    SavedRecording.objects.create(
+                        visitor=visitor,
+                        session=session,
+                        video=SimpleUploadedFile("capture.webm", b"video"),
+                        duration_seconds=1,
+                    )
+
+                response = self.client.get(
+                    reverse("detection:gallery"),
+                    {"screenshots_page": "2", "recordings_page": "2"},
+                )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["screenshots_page"].number, 2)
+        self.assertEqual(response.context["recordings_page"].number, 2)
+        self.assertEqual(len(response.context["screenshots"]), 1)
+        self.assertEqual(len(response.context["recordings"]), 1)
+
 
 class ExpiredMediaCleanupTests(TestCase):
     def setUp(self):

@@ -52,6 +52,7 @@ from .streaming import (
 logger = logging.getLogger(__name__)
 MAX_SIGNALING_BYTES = 1024 * 1024
 SESSION_HISTORY_PAGE_SIZE = 25
+GALLERY_PAGE_SIZE = 12
 ICE_GATHERING_TIMEOUT = 20
 
 
@@ -245,18 +246,28 @@ def gallery(request):
     else:
         retention_form = VisitorRetentionForm(instance=instance)
 
+    screenshots_page = Paginator(
+        SavedScreenshot.objects.filter(
+            visitor_id=request.visitor_id,
+            user__isnull=True,
+        ).select_related("session"),
+        GALLERY_PAGE_SIZE,
+    ).get_page(request.GET.get("screenshots_page"))
+    recordings_page = Paginator(
+        SavedRecording.objects.filter(
+            visitor_id=request.visitor_id,
+            user__isnull=True,
+        ).select_related("session"),
+        GALLERY_PAGE_SIZE,
+    ).get_page(request.GET.get("recordings_page"))
     return render(
         request,
         "detection/gallery.html",
         {
-            "screenshots": SavedScreenshot.objects.filter(
-                visitor_id=request.visitor_id,
-                user__isnull=True,
-            ).select_related("session"),
-            "recordings": SavedRecording.objects.filter(
-                visitor_id=request.visitor_id,
-                user__isnull=True,
-            ).select_related("session"),
+            "screenshots": screenshots_page.object_list,
+            "screenshots_page": screenshots_page,
+            "recordings": recordings_page.object_list,
+            "recordings_page": recordings_page,
             "retention_form": retention_form,
         },
     )
