@@ -2,6 +2,7 @@ from django.db.models import Avg, Count, Max, Sum
 from django.db.models.functions import TruncDate
 from django.shortcuts import render
 
+from .forms import SessionComparisonForm
 from detection.forms import SessionHistoryFilterForm
 from detection.models import (
     DetectionRecord,
@@ -39,6 +40,18 @@ def home(request):
         request.visitor_id,
         filter_form.cleaned_data,
     )
+    comparison_form = SessionComparisonForm(
+        request.GET if "compare" in request.GET else None,
+        session_queryset=sessions,
+        require_comparison="compare" in request.GET,
+    )
+    comparison_sessions = None
+    if comparison_form.is_valid():
+        first_session = comparison_form.cleaned_data["first_session"]
+        second_session = comparison_form.cleaned_data["second_session"]
+        if first_session and second_session:
+            comparison_sessions = (first_session, second_session)
+
     totals = sessions.aggregate(
         session_count=Count("pk"),
         total_faces=Sum("total_face_detections"),
@@ -98,6 +111,8 @@ def home(request):
             "chart_data": chart_data,
             "recent_screenshots": screenshots[:4],
             "recent_recordings": recordings[:4],
+            "comparison_form": comparison_form,
+            "comparison_sessions": comparison_sessions,
         },
     )
 

@@ -31,6 +31,52 @@
   <div class="col-6 col-lg-4"><div class="card h-100"><div class="card-body"><div class="metric-value">{{ max_faces }}</div><div class="text-secondary">Maximum faces per frame</div></div></div></div>
 </div>
 <section class="card mb-4">
+  <div class="card-header bg-white"><h2 class="h5 mb-0">Compare sessions</h2></div>
+  <div class="card-body">
+    <p class="text-secondary">Compare detection metrics from two sessions in your selected date range.</p>
+    <form method="get" class="row g-3 align-items-end">
+      {% if filter_form.start_date.value %}<input type="hidden" name="start_date" value="{{ filter_form.start_date.value }}">{% endif %}
+      {% if filter_form.end_date.value %}<input type="hidden" name="end_date" value="{{ filter_form.end_date.value }}">{% endif %}
+      <div class="col-md-5">
+        <label class="form-label" for="{{ comparison_form.first_session.id_for_label }}">{{ comparison_form.first_session.label }}</label>
+        {{ comparison_form.first_session }}
+        {{ comparison_form.first_session.errors }}
+      </div>
+      <div class="col-md-5">
+        <label class="form-label" for="{{ comparison_form.second_session.id_for_label }}">{{ comparison_form.second_session.label }}</label>
+        {{ comparison_form.second_session }}
+        {{ comparison_form.second_session.errors }}
+      </div>
+      <div class="col-md-2"><button class="btn btn-outline-primary w-100" type="submit" name="compare" value="1">Compare</button></div>
+      {{ comparison_form.non_field_errors }}
+    </form>
+    {% if comparison_sessions %}
+      <div class="table-responsive mt-4">
+        <table class="table table-bordered align-middle mb-0">
+          <caption class="visually-hidden">Comparison of selected detection sessions</caption>
+          <thead>
+            <tr>
+              <th scope="col">Metric</th>
+              {% for session in comparison_sessions %}
+                <th scope="col">{{ session.started_at|date:"M j, Y H:i" }}</th>
+              {% endfor %}
+            </tr>
+          </thead>
+          <tbody>
+            <tr><th scope="row">Status</th>{% for session in comparison_sessions %}<td>{{ session.get_status_display }}</td>{% endfor %}</tr>
+            <tr><th scope="row">Processed frames</th>{% for session in comparison_sessions %}<td>{{ session.total_frames }}</td>{% endfor %}</tr>
+            <tr><th scope="row">Face detections</th>{% for session in comparison_sessions %}<td>{{ session.total_face_detections }}</td>{% endfor %}</tr>
+            <tr><th scope="row">Peak faces in a frame</th>{% for session in comparison_sessions %}<td>{{ session.max_faces }}</td>{% endfor %}</tr>
+            <tr><th scope="row">Average FPS</th>{% for session in comparison_sessions %}<td>{{ session.average_fps|floatformat:1 }}</td>{% endfor %}</tr>
+            <tr><th scope="row">Frames with eye detections</th>{% for session in comparison_sessions %}<td>{{ session.eye_detection_frames }}</td>{% endfor %}</tr>
+            <tr><th scope="row">Frames with smile patterns</th>{% for session in comparison_sessions %}<td>{{ session.smile_detection_frames }}</td>{% endfor %}</tr>
+          </tbody>
+        </table>
+      </div>
+    {% endif %}
+  </div>
+</section>
+<section class="card mb-4">
   <div class="card-header bg-white"><h2 class="h5 mb-0">Detection activity</h2></div>
   <div class="card-body"><canvas id="activityChart" height="90" aria-label="Daily face, eye and smile detections"></canvas>
     {{ chart_data|json_script:"activity-data" }}

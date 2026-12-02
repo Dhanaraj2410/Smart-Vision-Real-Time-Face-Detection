@@ -93,6 +93,79 @@ class DetectionDataTests(TestCase):
         self.assertEqual(response.context["session_count"], 1)
         self.assertEqual(response.context["total_faces"], 3)
 
+    def test_dashboard_compares_two_sessions_owned_by_this_visitor(self):
+        second_session = DetectionSession.objects.create(
+            visitor=self.visitor,
+            total_frames=24,
+            total_face_detections=11,
+            max_faces=3,
+            average_fps=15.5,
+            eye_detection_frames=7,
+            smile_detection_frames=2,
+            status=DetectionSession.Status.COMPLETED,
+        )
+
+        response = self.client.get(
+            reverse("dashboard:home"),
+            {
+                "compare": "1",
+                "first_session": self.session.pk,
+                "second_session": second_session.pk,
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.context["comparison_sessions"],
+            (self.session, second_session),
+        )
+        self.assertContains(response, "Frames with eye detections")
+        self.assertContains(response, "15.5")
+
+    def test_dashboard_comparison_rejects_sessions_from_another_visitor(self):
+        response = self.client.get(
+            reverse("dashboard:home"),
+            {
+                "compare": "1",
+                "first_session": self.session.pk,
+                "second_session": self.other_session.pk,
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(response.context["comparison_sessions"])
+        self.assertTrue(response.context["comparison_form"].errors)
+
+    def test_dashboard_comparison_requires_two_different_sessions(self):
+        response = self.client.get(
+            reverse("dashboard:home"),
+            {
+                "compare": "1",
+                "first_session": self.session.pk,
+                "second_session": self.session.pk,
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(response.context["comparison_sessions"])
+        self.assertIn(
+            "Choose two different sessions to compare.",
+            response.context["comparison_form"].non_field_errors(),
+        )
+
+    def test_dashboard_comparison_requires_both_session_selections(self):
+        response = self.client.get(
+            reverse("dashboard:home"),
+            {"compare": "1"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(response.context["comparison_sessions"])
+        self.assertIn(
+            "Choose two sessions to compare.",
+            response.context["comparison_form"].non_field_errors(),
+        )
+
     def test_history_status_filter_is_scoped_to_this_visitor(self):
         active = DetectionSession.objects.create(
             visitor=self.visitor,

@@ -31,6 +31,7 @@ A computer-vision application with both a standalone Python/OpenCV desktop mode 
 - Live face, eye and smile-pattern detection with temporary tracking IDs, processing FPS, peak faces and processed-frame totals
 - Face/eye/smile detection toggles, pause/resume, privacy blur, screenshot and recording controls
 - Visitor-scoped session history with status/date filters, metric sorting, pagination, range summaries, and filtered CSV export
+- Dashboard comparison of detection metrics from two sessions belonging to the current browser
 - Private, visitor-checked screenshot and recording views with upload validation, deletion, and no-store/nosniff response headers
 - Visitor-selected media retention (manual, 30, 90, or 365 days); session analytics are retained
 - MySQL-backed production configuration using environment variables; SQLite is available only as a local development/test fallback
