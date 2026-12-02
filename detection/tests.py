@@ -7,7 +7,7 @@ from datetime import timedelta
 from fractions import Fraction
 from io import BytesIO, StringIO
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from aiortc import MediaStreamTrack, RTCPeerConnection, RTCSessionDescription
 from av import VideoFrame
@@ -546,6 +546,24 @@ class ScreenshotUploadTests(TestCase):
         )
 
         self.assertFalse(form.is_valid())
+
+    def test_screenshot_rejects_excessive_total_pixel_count(self):
+        from .validators import validate_screenshot
+
+        upload = SimpleUploadedFile("large.jpg", b"image")
+        image = SimpleNamespace(
+            format="JPEG",
+            width=5001,
+            height=5000,
+            verify=lambda: None,
+        )
+        image_context = MagicMock()
+        image_context.__enter__.return_value = image
+        image_context.__exit__.return_value = False
+
+        with patch("detection.validators.Image.open", return_value=image_context):
+            with self.assertRaisesRegex(ValidationError, "dimensions are too large"):
+                validate_screenshot(upload)
 
 
 class VisitorGalleryTests(TestCase):

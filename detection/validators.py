@@ -5,6 +5,8 @@ from PIL import Image, UnidentifiedImageError
 from django.conf import settings
 from django.core.exceptions import ValidationError
 
+MAX_SCREENSHOT_PIXELS = 25_000_000
+
 
 def validate_screenshot(upload):
     max_size = min(settings.MAX_UPLOAD_SIZE, 15 * 1024 * 1024)
@@ -16,7 +18,11 @@ def validate_screenshot(upload):
         with Image.open(upload) as image:
             if image.format not in {"JPEG", "PNG", "WEBP"}:
                 raise ValidationError("Use a JPEG, PNG, or WebP screenshot.")
-            if image.width > 8192 or image.height > 8192:
+            if (
+                image.width > 8192
+                or image.height > 8192
+                or image.width * image.height > MAX_SCREENSHOT_PIXELS
+            ):
                 raise ValidationError("Screenshot dimensions are too large.")
             image.verify()
         upload.seek(0)
