@@ -1,4 +1,10 @@
-from django.test import TestCase
+import tempfile
+
+from django.contrib.auth import get_user_model
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import TestCase, override_settings
+
+User = get_user_model()
 
 
 class PublicAccountRouteTests(TestCase):
@@ -42,3 +48,42 @@ class PublicAccountRouteTests(TestCase):
         self.assertEqual(cookie["httponly"], True)
         self.assertEqual(cookie["samesite"], "Lax")
         self.assertGreater(int(cookie["max-age"]), 0)
+
+
+class UserProfileMediaTests(TestCase):
+    def setUp(self):
+        self.temp_media = tempfile.TemporaryDirectory()
+        self.media_settings = override_settings(MEDIA_ROOT=self.temp_media.name)
+        self.media_settings.enable()
+        self.user = User.objects.create_user(
+            username="profile-owner",
+            password="SecurePass!2345",
+        )
+
+    def tearDown(self):
+        self.media_settings.disable()
+        self.temp_media.cleanup()
+
+    def test_replacing_profile_image_removes_the_previous_file(self):
+        profile = self.user.profile
+        profile.profile_image = SimpleUploadedFile("old.jpg", b"old image")
+        profile.save()
+        storage = profile.profile_image.storage
+        old_name = profile.profile_image.name
+
+        profile.profile_image = SimpleUploadedFile("new.jpg", b"new image")
+        profile.save()
+
+        self.assertFalse(storage.exists(old_name))
+        self.assertTrue(storage.exists(profile.profile_image.name))
+
+    def test_deleting_profile_removes_its_image(self):
+        profile = self.user.profile
+        profile.profile_image = SimpleUploadedFile("profile.jpg", b"image")
+        profile.save()
+        storage = profile.profile_image.storage
+        image_name = profile.profile_image.name
+
+        profile.delete()
+
+        self.assertFalse(storage.exists(image_name))
