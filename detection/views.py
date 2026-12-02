@@ -159,6 +159,8 @@ def export_history_csv(request):
             "Frames processed",
             "Total face detections",
             "Maximum faces in one frame",
+            "Frames with eye detections",
+            "Frames with smile-pattern detections",
             "Average FPS",
         ]
     )
@@ -172,6 +174,8 @@ def export_history_csv(request):
                 session.total_frames,
                 session.total_face_detections,
                 session.max_faces,
+                session.eye_detection_frames,
+                session.smile_detection_frames,
                 f"{session.average_fps:.2f}",
             ]
         )

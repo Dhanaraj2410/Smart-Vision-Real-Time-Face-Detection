@@ -326,6 +326,8 @@ class DetectionDataTests(TestCase):
         rows = list(csv.reader(response.content.decode("utf-8-sig").splitlines()))
         self.assertEqual(len(rows), 2)
         self.assertEqual(rows[1][0], str(self.session.session_id))
+        self.assertIn("Frames with eye detections", rows[0])
+        self.assertIn("Frames with smile-pattern detections", rows[0])
         self.assertNotIn(str(self.other_session.session_id), response.content.decode())
 
     def test_history_csv_rejects_invalid_filters(self):
