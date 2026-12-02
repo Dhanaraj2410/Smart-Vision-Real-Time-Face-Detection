@@ -11,6 +11,8 @@ def validate_profile_image(upload):
     try:
         upload.seek(0)
         with Image.open(upload) as image:
+            if image.format not in {"JPEG", "PNG", "WEBP"}:
+                raise ValidationError("Use a JPEG, PNG, or WebP profile image.")
             if image.width > 4096 or image.height > 4096:
                 raise ValidationError(
                     "Profile images may not exceed 4096 pixels per side."

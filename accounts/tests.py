@@ -1,10 +1,15 @@
+from io import BytesIO
 import tempfile
 from unittest.mock import MagicMock, patch
 
 from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import OperationalError
 from django.test import TestCase, override_settings
+from PIL import Image
+
+from .validators import validate_profile_image
 
 User = get_user_model()
 
@@ -71,6 +76,14 @@ class PublicAccountRouteTests(TestCase):
 
 
 class UserProfileMediaTests(TestCase):
+    def test_profile_image_rejects_unsupported_image_content(self):
+        image_buffer = BytesIO()
+        Image.new("RGB", (8, 8)).save(image_buffer, format="GIF")
+        upload = SimpleUploadedFile("profile.gif", image_buffer.getvalue())
+
+        with self.assertRaisesRegex(ValidationError, "JPEG, PNG, or WebP"):
+            validate_profile_image(upload)
+
     def setUp(self):
         self.temp_media = tempfile.TemporaryDirectory()
         self.media_settings = override_settings(MEDIA_ROOT=self.temp_media.name)
