@@ -174,8 +174,21 @@ def detect_image_api(request):
     metadata = getattr(form, "image_metadata", {})
     model_name = form.cleaned_data.get("model_name") or settings.DEFAULT_DETECTOR_MODEL
     confidence = form.cleaned_data.get("confidence_threshold")
-    confidence = 0.6 if confidence is None else float(confidence)
-    min_face_size = form.cleaned_data.get("min_face_size") or 40
+    confidence = (
+        cv_config.DEFAULT_UPLOAD_CONFIDENCE_THRESHOLD
+        if confidence is None
+        else float(confidence)
+    )
+    min_face_size = (
+        form.cleaned_data.get("min_face_size")
+        or cv_config.DEFAULT_UPLOAD_MIN_FACE_SIZE
+    )
+    processing_mode = form.cleaned_data.get("processing_mode") or "balanced"
+    small_face_mode = (
+        True
+        if "small_face_mode" not in request.POST
+        else bool(form.cleaned_data.get("small_face_mode"))
+    )
     box_color = form.cleaned_data.get("box_color") or "sky"
     blur_mode = form.cleaned_data.get("blur_mode") or "pixelate"
     eyes_enabled = bool(form.cleaned_data.get("eyes_enabled"))
@@ -198,25 +211,39 @@ def detect_image_api(request):
         )
 
     quality = assess_image_quality(bgr_image)
-    processor = VisionFrameProcessor(
-        model_name=model_name,
-        confidence_threshold=confidence,
-        min_face_size=min_face_size,
-        box_color=box_color,
-        blur_mode=blur_mode,
-        landmarks_enabled=landmarks_enabled,
-        show_confidence=show_confidence,
-    )
-    rendered, stats = processor.process_highres(
-        bgr_image,
-        faces_enabled=True,
-        eyes_enabled=eyes_enabled,
-        smiles_enabled=smiles_enabled,
-        privacy_enabled=privacy_enabled,
-        max_detect_dim=1280,
-        draw_hud=False,
-        reset_tracker=True,
-    )
+    try:
+        processor = VisionFrameProcessor(
+            model_name=model_name,
+            confidence_threshold=confidence,
+            min_face_size=min_face_size,
+            box_color=box_color,
+            blur_mode=blur_mode,
+            landmarks_enabled=landmarks_enabled,
+            show_confidence=show_confidence,
+        )
+        rendered, stats = processor.process_highres(
+            bgr_image,
+            faces_enabled=True,
+            eyes_enabled=eyes_enabled,
+            smiles_enabled=smiles_enabled,
+            privacy_enabled=privacy_enabled,
+            max_detect_dim=1280,
+            processing_mode=processing_mode,
+            small_face_mode=small_face_mode,
+            draw_hud=False,
+            reset_tracker=True,
+        )
+    except (RuntimeError, ValueError, cv2.error):
+        logger.exception("Image face detection failed using model %s.", model_name)
+        return JsonResponse(
+            {
+                "error": (
+                    "Face detection failed. Check the selected detector and "
+                    "processing settings, then try again."
+                )
+            },
+            status=500,
+        )
 
     img_format = (metadata.get("format") or "JPEG").upper()
     ext_map = {"JPEG": ".jpg", "PNG": ".png", "WEBP": ".webp"}
@@ -267,6 +294,8 @@ def detect_image_api(request):
         "model_name": processor.active_model,
         "confidence_threshold": confidence,
         "min_face_size": min_face_size,
+        "processing_mode": processing_mode,
+        "small_face_mode": small_face_mode,
         "box_color": box_color,
         "blur_mode": blur_mode,
         "eyes_enabled": eyes_enabled,
@@ -355,6 +384,9 @@ def detect_image_api(request):
                 "processing_time_ms": record.processing_time_ms,
                 "model_used": record.model_used,
                 "supports_confidence": processor.detector.supports_confidence,
+                "processing_mode": processing_mode,
+                "small_face_mode": small_face_mode,
+                "tile_count": stats["tile_count"],
             },
             "quality": quality,
             "detections": stats["detections"],
@@ -548,8 +580,21 @@ def create_video_job(request):
 
     model_name = form.cleaned_data.get("model_name") or settings.DEFAULT_DETECTOR_MODEL
     confidence = form.cleaned_data.get("confidence_threshold")
-    confidence = 0.6 if confidence is None else float(confidence)
-    min_face_size = form.cleaned_data.get("min_face_size") or 40
+    confidence = (
+        cv_config.DEFAULT_UPLOAD_CONFIDENCE_THRESHOLD
+        if confidence is None
+        else float(confidence)
+    )
+    min_face_size = (
+        form.cleaned_data.get("min_face_size")
+        or cv_config.DEFAULT_UPLOAD_MIN_FACE_SIZE
+    )
+    processing_mode = form.cleaned_data.get("processing_mode") or "balanced"
+    small_face_mode = (
+        True
+        if "small_face_mode" not in request.POST
+        else bool(form.cleaned_data.get("small_face_mode"))
+    )
     frame_skip = form.cleaned_data.get("frame_skip") or 1
     box_color = form.cleaned_data.get("box_color") or "sky"
     blur_mode = form.cleaned_data.get("blur_mode") or "pixelate"
@@ -567,6 +612,8 @@ def create_video_job(request):
         "model_name": model_name,
         "confidence_threshold": confidence,
         "min_face_size": min_face_size,
+        "processing_mode": processing_mode,
+        "small_face_mode": small_face_mode,
         "frame_skip": frame_skip,
         "box_color": box_color,
         "blur_mode": blur_mode,
@@ -680,6 +727,10 @@ def _serialize_video_job(job):
         "smile_detection_frames": job.smile_detection_frames,
         "processing_time_seconds": round(job.processing_time_seconds, 2),
         "model_used": job.model_used,
+        "processing_mode": (job.settings_json or {}).get(
+            "processing_mode", "balanced"
+        ),
+        "small_face_mode": (job.settings_json or {}).get("small_face_mode", True),
         "is_saved": job.is_saved,
         "error_message": job.error_message,
         "preview_url": (

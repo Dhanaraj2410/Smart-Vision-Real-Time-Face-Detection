@@ -18,6 +18,14 @@
       <section class="workspace-panel">
         <h2 class="h6 fw-bold text-uppercase text-secondary mb-3">Detection Controls</h2>
         <div class="mb-3">
+          <label class="form-label small fw-semibold" for="imgProcessingMode">Processing profile</label>
+          <select class="form-select form-select-sm" id="imgProcessingMode">
+            <option value="high_accuracy">High accuracy · slower</option>
+            <option value="balanced" selected>Balanced · recommended</option>
+            <option value="fast">Fast · lower detail</option>
+          </select>
+        </div>
+        <div class="mb-3">
           <label class="form-label small fw-semibold" for="imgModel">Detection model</label>
           <select class="form-select form-select-sm" id="imgModel">
             <option value="yunet" selected>OpenCV YuNet (ONNX)</option>
@@ -27,16 +35,16 @@
         <div class="mb-3">
           <div class="d-flex justify-content-between small fw-semibold mb-1">
             <label for="imgConfidence">Confidence threshold</label>
-            <span class="font-mono" id="imgConfidenceValue">0.60</span>
+            <span class="font-mono" id="imgConfidenceValue">0.45</span>
           </div>
-          <input class="form-range" id="imgConfidence" type="range" min="0.25" max="0.95" step="0.05" value="0.60">
+          <input class="form-range" id="imgConfidence" type="range" min="0.20" max="0.95" step="0.05" value="0.45">
         </div>
         <div class="mb-3">
           <div class="d-flex justify-content-between small fw-semibold mb-1">
             <label for="imgMinFace">Min face size (px)</label>
-            <span class="font-mono" id="imgMinFaceValue">40</span>
+            <span class="font-mono" id="imgMinFaceValue">16</span>
           </div>
-          <input class="form-range" id="imgMinFace" type="range" min="20" max="200" step="5" value="40">
+          <input class="form-range" id="imgMinFace" type="range" min="16" max="200" step="4" value="16">
         </div>
         <div class="row g-2 mb-3">
           <div class="col-6">
@@ -56,6 +64,10 @@
           </div>
         </div>
         <div class="live-settings">
+          <label class="live-setting" for="imgSmallFaceMode">
+            <input class="form-check-input" id="imgSmallFaceMode" type="checkbox" checked>
+            <span><span class="live-setting-title">Small-face mode</span><span class="live-setting-description">Scan overlapping full-resolution tiles</span></span>
+          </label>
           <label class="live-setting" for="imgShowConfidence">
             <input class="form-check-input" id="imgShowConfidence" type="checkbox" checked>
             <span><span class="live-setting-title">Confidence labels</span><span class="live-setting-description">Show confidence % on boxes</span></span>
@@ -168,6 +180,7 @@
         <div class="small text-secondary border-top pt-2" id="imgMetadataBox">
           <div><strong>File:</strong> <span id="imgFileName">-</span></div>
           <div><strong>Resolution:</strong> <span id="imgResolution">-</span></div>
+          <div><strong>Detector:</strong> <span id="imgDetectorInfo">-</span></div>
           <div><strong>Size:</strong> <span id="imgFileSize">-</span></div>
           <div><strong>Quality:</strong> <span id="imgQualityBadge">-</span></div>
         </div>

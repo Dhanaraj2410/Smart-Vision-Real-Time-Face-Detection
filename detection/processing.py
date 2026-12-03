@@ -1,4 +1,5 @@
 import inspect
+import logging
 import time
 
 import cv2
@@ -6,6 +7,18 @@ import cv2
 from smart_vision import config
 from smart_vision.detector import BaseFaceDetector, FaceDetectorEngine
 from smart_vision.tracker import FaceTracker
+
+logger = logging.getLogger(__name__)
+
+PROCESSING_PROFILES = {
+    "balanced": {"max_detect_dim": 960, "tile_size": 960, "tile_overlap": 0.20},
+    "high_accuracy": {
+        "max_detect_dim": 1280,
+        "tile_size": 768,
+        "tile_overlap": 0.25,
+    },
+    "fast": {"max_detect_dim": 720, "tile_size": 1280, "tile_overlap": 0.15},
+}
 
 
 def resolve_box_color(color_key_or_hex):
@@ -91,6 +104,63 @@ def _scale_detections(results, scale_x, scale_y):
     return scaled
 
 
+def _tile_starts(length, tile_size, overlap):
+    if length <= tile_size:
+        return [0]
+    stride = max(1, int(round(tile_size * (1.0 - overlap))))
+    starts = list(range(0, length - tile_size + 1, stride))
+    final_start = length - tile_size
+    if starts[-1] != final_start:
+        starts.append(final_start)
+    return starts
+
+
+def _offset_detections(results, offset_x, offset_y):
+    offset = []
+    for item in results:
+        x, y, width, height = item["box"]
+        offset.append(
+            {
+                **item,
+                "box": (x + offset_x, y + offset_y, width, height),
+                "landmarks": [
+                    (x_pos + offset_x, y_pos + offset_y)
+                    for x_pos, y_pos in item.get("landmarks", [])
+                ],
+            }
+        )
+    return offset
+
+
+def _suppress_duplicate_detections(results, iou_threshold=0.45):
+    def score(item):
+        confidence = item.get("confidence")
+        _, _, width, height = item["box"]
+        return (
+            float(confidence) if confidence is not None else 0.0,
+            width * height,
+        )
+
+    ordered = sorted(results, key=score, reverse=True)
+    kept = []
+    for candidate in ordered:
+        x1, y1, width1, height1 = candidate["box"]
+        right1, bottom1 = x1 + width1, y1 + height1
+        is_duplicate = False
+        for existing in kept:
+            x2, y2, width2, height2 = existing["box"]
+            intersection_w = max(0, min(right1, x2 + width2) - max(x1, x2))
+            intersection_h = max(0, min(bottom1, y2 + height2) - max(y1, y2))
+            intersection = intersection_w * intersection_h
+            union = width1 * height1 + width2 * height2 - intersection
+            if union and intersection / union >= iou_threshold:
+                is_duplicate = True
+                break
+        if not is_duplicate:
+            kept.append(candidate)
+    return kept
+
+
 class VisionFrameProcessor:
     """Run Smart Vision detection, tracking, and annotation on image or video frames."""
 
@@ -99,7 +169,7 @@ class VisionFrameProcessor:
         detector=None,
         model_name="yunet",
         confidence_threshold=config.DEFAULT_CONFIDENCE_THRESHOLD,
-        min_face_size=40,
+        min_face_size=config.MIN_FACE_SIZE[0],
         box_color="sky",
         blur_mode="pixelate",
         landmarks_enabled=False,
@@ -348,16 +418,24 @@ class VisionFrameProcessor:
         eyes_enabled=True,
         smiles_enabled=True,
         privacy_enabled=False,
-        max_detect_dim=960,
+        max_detect_dim=None,
+        small_face_mode=True,
+        processing_mode="balanced",
         draw_hud=False,
         reset_tracker=False,
     ):
-        """Detect on an optimized scale and annotate at the frame's output resolution."""
+        """Detect at multiple scales and optionally tile native-resolution frames."""
         if reset_tracker:
             self.tracker = FaceTracker()
 
         orig_h, orig_w = frame.shape[:2]
-        detect_scale = min(1.0, max_detect_dim / max(orig_w, orig_h))
+        profile = PROCESSING_PROFILES.get(
+            processing_mode, PROCESSING_PROFILES["balanced"]
+        )
+        detect_limit = profile["max_detect_dim"]
+        if max_detect_dim is not None:
+            detect_limit = min(max_detect_dim, detect_limit)
+        detect_scale = min(1.0, detect_limit / max(orig_w, orig_h))
         if detect_scale < 1.0:
             detect_w = max(16, int(round(orig_w * detect_scale)))
             detect_h = max(16, int(round(orig_h * detect_scale)))
@@ -371,19 +449,65 @@ class VisionFrameProcessor:
             min_size_scaled = self.min_face_size
 
         started = time.perf_counter()
-        raw_results = (
-            self._run_detector(
-                detect_frame,
-                eyes_enabled,
-                smiles_enabled,
-                min_size_override=min_size_scaled,
-            )
-            if faces_enabled
-            else []
+        logger.debug(
+            "Processing %dx%d frame with %s (profile=%s, small_face_mode=%s).",
+            orig_w,
+            orig_h,
+            self.active_model,
+            processing_mode,
+            small_face_mode,
         )
-        scale_x = orig_w / float(detect_w)
-        scale_y = orig_h / float(detect_h)
-        results = _scale_detections(raw_results, scale_x, scale_y)
+        raw_results = []
+        if faces_enabled:
+            raw_results.extend(
+                _scale_detections(
+                    self._run_detector(
+                        detect_frame,
+                        eyes_enabled,
+                        smiles_enabled,
+                        min_size_override=min_size_scaled,
+                    ),
+                    orig_w / float(detect_w),
+                    orig_h / float(detect_h),
+                )
+            )
+
+        tile_count = 0
+        tile_size = profile["tile_size"]
+        tile_overlap = profile["tile_overlap"]
+        if faces_enabled and small_face_mode and max(orig_w, orig_h) > tile_size:
+            stride_x = _tile_starts(orig_w, tile_size, tile_overlap)
+            stride_y = _tile_starts(orig_h, tile_size, tile_overlap)
+            for tile_y in stride_y:
+                for tile_x in stride_x:
+                    tile = frame[
+                        tile_y:min(tile_y + tile_size, orig_h),
+                        tile_x:min(tile_x + tile_size, orig_w),
+                    ]
+                    if tile.shape[0] < 16 or tile.shape[1] < 16:
+                        continue
+                    tile_count += 1
+                    raw_results.extend(
+                        _offset_detections(
+                            self._run_detector(
+                                tile,
+                                eyes_enabled,
+                                smiles_enabled,
+                                min_size_override=self.min_face_size,
+                            ),
+                            tile_x,
+                            tile_y,
+                        )
+                    )
+
+        results = _suppress_duplicate_detections(raw_results)
+        logger.debug(
+            "Detection finished for %dx%d frame: %d detections from %d tiles.",
+            orig_w,
+            orig_h,
+            len(results),
+            tile_count,
+        )
 
         face_ids = self.tracker.update([item["box"] for item in results])
         rendered = frame.copy()
@@ -407,6 +531,9 @@ class VisionFrameProcessor:
             "fps": self.fps,
             "processing_time_ms": round(elapsed * 1000.0, 2),
             "model_used": self.active_model,
+            "processing_mode": processing_mode,
+            "small_face_mode": bool(small_face_mode),
+            "tile_count": tile_count,
             "detections": structured,
         }
         return rendered, stats

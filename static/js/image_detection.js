@@ -185,6 +185,8 @@
     const form = new FormData();
     form.append("image", selectedFile);
     form.append("model_name", document.getElementById("imgModel").value);
+    form.append("processing_mode", document.getElementById("imgProcessingMode").value);
+    form.append("small_face_mode", document.getElementById("imgSmallFaceMode").checked ? "true" : "false");
     form.append("confidence_threshold", confidenceSlider.value);
     form.append("min_face_size", minFaceSlider.value);
     form.append("box_color", document.getElementById("imgBoxColor").value);
@@ -221,6 +223,8 @@
       document.getElementById("imgSmileCount").textContent = data.stats.smile_count;
       document.getElementById("imgProcessMs").textContent = Number(data.stats.processing_time_ms).toFixed(1);
       document.getElementById("imgResolution").textContent = `${data.metadata.width} × ${data.metadata.height}`;
+      document.getElementById("imgDetectorInfo").textContent =
+        `${data.stats.model_used} · ${data.stats.processing_mode} · ${data.stats.tile_count} tiles`;
       document.getElementById("imgQualityBadge").textContent = `${data.quality.quality_label} (sharpness ${data.quality.sharpness})`;
 
       const warnEl = document.getElementById("imgQualityWarnings");

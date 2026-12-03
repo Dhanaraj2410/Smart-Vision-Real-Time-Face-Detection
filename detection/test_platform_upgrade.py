@@ -4,8 +4,11 @@ import tempfile
 import threading
 import uuid
 from datetime import timedelta
+from fractions import Fraction
+from types import SimpleNamespace
 from unittest.mock import patch
 
+import av
 import cv2
 import numpy as np
 from PIL import Image
@@ -34,6 +37,7 @@ from .video_pipeline import (
     StreamingVideoWriter,
     _claim_video_job,
     _mark_job_failed,
+    run_video_processing_job,
 )
 
 
@@ -134,6 +138,8 @@ class ImageDetectionWorkflowTests(TestCase):
         image_page = self.client.get(reverse("detection:image"))
         self.assertEqual(image_page.status_code, 200)
         self.assertContains(image_page, "Detect Faces")
+        self.assertContains(image_page, 'id="imgProcessingMode"')
+        self.assertContains(image_page, 'id="imgSmallFaceMode"')
 
     def test_image_upload_rejects_invalid_extension_and_spoofed_content(self):
         bad_ext = SimpleUploadedFile("script.txt", b"hello", content_type="text/plain")
@@ -182,6 +188,8 @@ class ImageDetectionWorkflowTests(TestCase):
                 {
                     "image": upload,
                     "model_name": "yunet",
+                    "processing_mode": "high_accuracy",
+                    "small_face_mode": "true",
                     "confidence_threshold": "0.60",
                     "min_face_size": "40",
                     "eyes_enabled": "on",
@@ -195,6 +203,8 @@ class ImageDetectionWorkflowTests(TestCase):
         self.assertEqual(response.status_code, 201, response.content)
         payload = response.json()
         self.assertEqual(payload["stats"]["face_count"], 2)
+        self.assertEqual(payload["stats"]["processing_mode"], "high_accuracy")
+        self.assertTrue(payload["stats"]["small_face_mode"])
         self.assertEqual(payload["stats"]["eye_count"], 2)
         self.assertEqual(payload["stats"]["smile_count"], 1)
         self.assertEqual(len(payload["detections"]), 2)
@@ -256,6 +266,8 @@ class VideoDetectionWorkflowTests(TestCase):
         page = self.client.get(reverse("detection:video"))
         self.assertEqual(page.status_code, 200)
         self.assertContains(page, "Start Video Detection")
+        self.assertContains(page, 'id="vidProcessingMode"')
+        self.assertContains(page, 'id="vidSmallFaceMode"')
 
         bad_video = SimpleUploadedFile("bad.mp4", b"not a valid mp4", content_type="video/mp4")
         resp = self.client.post(reverse("detection:create_video_job"), {"video": bad_video})
@@ -313,6 +325,8 @@ class VideoDetectionWorkflowTests(TestCase):
                 {
                     "video": upload,
                     "model_name": "yunet",
+                    "processing_mode": "fast",
+                    "small_face_mode": "false",
                     "frame_skip": "2",
                     "confidence_threshold": "0.60",
                     "min_face_size": "30",
@@ -327,14 +341,23 @@ class VideoDetectionWorkflowTests(TestCase):
         self.assertEqual(status_resp.status_code, 200)
         status_data = status_resp.json()
         self.assertEqual(status_data["status"], "completed")
+        self.assertEqual(status_data["model_used"], "yunet")
+        self.assertEqual(status_data["processing_mode"], "fast")
+        self.assertFalse(status_data["small_face_mode"])
         self.assertEqual(status_data["progress_percent"], 100.0)
         self.assertGreaterEqual(status_data["total_frames"], 8)
         self.assertEqual(status_data["max_faces"], 1)
 
         job = VideoProcessingJob.objects.get(job_id=job_id)
+        self.assertEqual(job.settings_json["processing_mode"], "fast")
+        self.assertFalse(job.settings_json["small_face_mode"])
         # Input upload must be cleaned up automatically
         self.assertEqual(job.input_path, "")
-        self.assertTrue((Path(self.temp_media.name) / job.output_path).is_file())
+        output_path = Path(self.temp_media.name) / job.output_path
+        self.assertTrue(output_path.is_file())
+        with av.open(str(output_path), mode="r") as processed_video:
+            output_stream = processed_video.streams.video[0]
+            self.assertEqual(sum(1 for _ in processed_video.decode(output_stream)), 8)
 
         # Download & preview work for owner, 404 for another visitor
         preview_resp = self.client.get(status_data["preview_url"])
@@ -367,6 +390,44 @@ class VideoDetectionWorkflowTests(TestCase):
         self.assertEqual(clear_resp.status_code, 200)
         job.refresh_from_db()
         self.assertEqual(job.output_path, "")
+
+    @patch("detection.video_pipeline.av.open")
+    def test_video_worker_fails_when_decoder_returns_no_frames(self, open_container):
+        visitor = VisitorIdentity.objects.create(visitor_id=uuid.uuid4())
+        session = DetectionSession.objects.create(visitor=visitor, mode="video")
+        input_path = Path(self.temp_media.name) / "temp_uploads" / "empty.mp4"
+        input_path.parent.mkdir(parents=True, exist_ok=True)
+        input_path.write_bytes(b"test decoder input")
+        job = VideoProcessingJob.objects.create(
+            visitor=visitor,
+            session=session,
+            original_filename="empty.mp4",
+            video_format="mp4",
+            input_path="temp_uploads/empty.mp4",
+            width=160,
+            height=120,
+            source_fps=10,
+            total_frames=5,
+            status=VideoProcessingJob.Status.QUEUED,
+        )
+        stream = SimpleNamespace(
+            width=160,
+            height=120,
+            average_rate=Fraction(10, 1),
+            base_rate=None,
+            frames=5,
+            codec_context=SimpleNamespace(name="test"),
+        )
+        container = open_container.return_value
+        container.streams.video = [stream]
+        container.decode.return_value = iter(())
+
+        run_video_processing_job(str(job.job_id))
+
+        job.refresh_from_db()
+        self.assertEqual(job.status, VideoProcessingJob.Status.FAILED)
+        self.assertIn("no readable frames", job.error_message)
+        self.assertFalse(job.output_path)
 
     def test_video_job_pause_resume_and_cancel_controls(self):
         visitor = VisitorIdentity.objects.create(visitor_id=uuid.uuid4())
@@ -474,6 +535,12 @@ class VideoDetectionWorkflowTests(TestCase):
 
 
 class LiveStreamOptionsAndDashboardTests(TestCase):
+    def test_live_camera_detection_defaults_remain_unchanged(self):
+        options = StreamOptions()
+
+        self.assertEqual(options.confidence_threshold, 0.60)
+        self.assertEqual(options.min_face_size, 40)
+
     def test_live_workspace_exposes_camera_device_selection(self):
         response = self.client.get("/detect/live/")
 

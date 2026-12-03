@@ -86,6 +86,62 @@ class EngineAndTrackerTests(unittest.TestCase):
         self.assertEqual(stats["model_used"], "haar")
         self.assertGreaterEqual(stats["processing_time_ms"], 0.0)
 
+    def test_high_resolution_tiles_preserve_coordinates_and_suppress_duplicates(self):
+        class FakeTiledDetector:
+            active_model = "fake"
+            model_key = "fake"
+            supports_confidence = True
+
+            def __init__(self):
+                self.calls = 0
+
+            def analyze(
+                self,
+                frame,
+                detect_eyes=True,
+                detect_smiles=True,
+                confidence_threshold=0.45,
+                min_face_size=(16, 16),
+            ):
+                self.calls += 1
+                if self.calls == 2:
+                    return [{
+                        "box": (600, 100, 60, 60),
+                        "confidence": 0.80,
+                        "landmarks": [(605, 110)],
+                        "eyes": [],
+                        "smiles": [],
+                    }]
+                if self.calls == 3:
+                    return [{
+                        "box": (24, 100, 60, 60),
+                        "confidence": 0.92,
+                        "landmarks": [(29, 110)],
+                        "eyes": [],
+                        "smiles": [],
+                    }]
+                return []
+
+        processor = VisionFrameProcessor(
+            detector=FakeTiledDetector(),
+            min_face_size=16,
+        )
+        frame = np.zeros((500, 1500, 3), dtype=np.uint8)
+
+        _, stats = processor.process_highres(
+            frame,
+            eyes_enabled=False,
+            smiles_enabled=False,
+            processing_mode="high_accuracy",
+            small_face_mode=True,
+        )
+
+        self.assertEqual(stats["tile_count"], 3)
+        self.assertEqual(stats["face_count"], 1)
+        self.assertEqual(stats["detections"][0]["box"], [600, 100, 60, 60])
+        self.assertEqual(stats["detections"][0]["confidence"], 0.92)
+        self.assertEqual(stats["detections"][0]["landmarks"], [(605, 110)])
+
     def test_quality_check_returns_expected_keys(self):
         frame = np.random.default_rng(42).integers(0, 255, (120, 160, 3), dtype=np.uint8)
         quality = assess_image_quality(frame)

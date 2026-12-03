@@ -116,6 +116,13 @@ def _delete_temp_file(relative_path):
         target.unlink(missing_ok=True)
 
 
+def _close_input_container(container, job_id):
+    try:
+        container.close()
+    except av.error.FFmpegError:
+        logger.exception("Could not close the input container for job %s.", job_id)
+
+
 def _claim_video_job(job):
     """Claim a queued job without overwriting a concurrent pause or cancel."""
     started_at = timezone.now()
@@ -229,6 +236,8 @@ def run_video_processing_job(job_id):
     eyes_enabled = bool(job_settings.get("eyes_enabled", True))
     smiles_enabled = bool(job_settings.get("smiles_enabled", False))
     privacy_enabled = bool(job_settings.get("privacy_enabled", False))
+    small_face_mode = bool(job_settings.get("small_face_mode", True))
+    processing_mode = job_settings.get("processing_mode", "balanced")
     blur_mode = job_settings.get("blur_mode", "pixelate")
     landmarks_enabled = bool(job_settings.get("landmarks_enabled", False))
     show_confidence = bool(job_settings.get("show_confidence", True))
@@ -247,12 +256,44 @@ def run_video_processing_job(job_id):
     job.model_used = processor.active_model
     job.save(update_fields=["model_used"])
 
-    cap = cv2.VideoCapture(str(input_abs))
-    if not cap.isOpened():
-        cap.release()
+    try:
+        container = av.open(str(input_abs), mode="r")
+    except (av.error.FFmpegError, OSError, ValueError):
+        logger.exception("Could not open video job %s with FFmpeg.", job_id)
         _delete_temp_file(job.input_path)
-        _mark_job_failed(job, "Could not open the uploaded video for decoding.")
+        _mark_job_failed(
+            job,
+            "FFmpeg could not open this video. The file may be corrupted or use an unsupported codec.",
+        )
         return
+
+    try:
+        video_streams = container.streams.video
+    except av.error.FFmpegError:
+        logger.exception("Could not read video streams for job %s.", job_id)
+        _close_input_container(container, job_id)
+        _delete_temp_file(job.input_path)
+        _mark_job_failed(
+            job,
+            "FFmpeg could not read this video's stream metadata. The file may be corrupted.",
+        )
+        return
+    if not video_streams:
+        _close_input_container(container, job_id)
+        _delete_temp_file(job.input_path)
+        _mark_job_failed(job, "Uploaded video does not contain a decodable video stream.")
+        return
+    video_stream = video_streams[0]
+    codec = video_stream.codec_context.name or "unknown"
+    logger.info(
+        "Opened video job %s for decoding (codec=%s, fps=%.3f, size=%dx%d, frames=%d).",
+        job_id,
+        codec,
+        float(video_stream.average_rate or video_stream.base_rate or 0.0),
+        int(video_stream.width or 0),
+        int(video_stream.height or 0),
+        int(video_stream.frames or 0),
+    )
 
     writer = None
     started_clock = time.perf_counter()
@@ -268,37 +309,32 @@ def run_video_processing_job(job_id):
     cached_detections = []
 
     try:
-        src_w = job.width or int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 640)
-        src_h = job.height or int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 480)
-        src_fps = job.source_fps or float(cap.get(cv2.CAP_PROP_FPS) or 24.0)
+        src_w = job.width or int(video_stream.width or 640)
+        src_h = job.height or int(video_stream.height or 480)
+        stream_rate = video_stream.average_rate or video_stream.base_rate or 0.0
+        src_fps = job.source_fps or float(stream_rate or 24.0)
         if src_fps <= 0 or src_fps > 240:
             src_fps = 24.0
-        total_frames = job.total_frames or int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
-
-        out_scale = min(1.0, 1280.0 / max(src_w, src_h, 1))
-        out_w = max(2, int(round(src_w * out_scale)))
-        out_h = max(2, int(round(src_h * out_scale)))
-        writer = StreamingVideoWriter(output_abs, out_w, out_h, src_fps)
+        total_frames = job.total_frames or int(video_stream.frames or 0)
+        out_w = 0
+        out_h = 0
+        logger.info(
+            "Video job %s detected model=%s profile=%s small_face_mode=%s.",
+            job_id,
+            processor.active_model,
+            processing_mode,
+            small_face_mode,
+        )
 
         frame_skip = max(1, int(job.frame_skip or 1))
         last_db_sync = time.perf_counter()
         sample_interval = max(1, int(round(src_fps * 2)))
 
-        while True:
-            # Cooperative pause / cancel check every 5 frames
-            if current_frame % 5 == 0:
-                status = (
-                    VideoProcessingJob.objects.filter(pk=job.pk)
-                    .values_list("status", flat=True)
-                    .first()
-                )
-                if status == VideoProcessingJob.Status.CANCELLED:
-                    raise InterruptedError("Cancelled by visitor.")
-                pause_started = time.perf_counter()
-                while status == VideoProcessingJob.Status.PAUSED:
-                    if time.perf_counter() - pause_started > PAUSE_MAX_WAIT_SECONDS:
-                        raise TimeoutError("Paused video job timed out.")
-                    time.sleep(0.35)
+        try:
+            decoded_frames = container.decode(video_stream)
+            for decoded_frame in decoded_frames:
+                # Cooperative pause / cancel check every 5 frames
+                if current_frame % 5 == 0:
                     status = (
                         VideoProcessingJob.objects.filter(pk=job.pk)
                         .values_list("status", flat=True)
@@ -306,106 +342,166 @@ def run_video_processing_job(job_id):
                     )
                     if status == VideoProcessingJob.Status.CANCELLED:
                         raise InterruptedError("Cancelled by visitor.")
+                    pause_started = time.perf_counter()
+                    while status == VideoProcessingJob.Status.PAUSED:
+                        if time.perf_counter() - pause_started > PAUSE_MAX_WAIT_SECONDS:
+                            raise TimeoutError("Paused video job timed out.")
+                        time.sleep(0.35)
+                        status = (
+                            VideoProcessingJob.objects.filter(pk=job.pk)
+                            .values_list("status", flat=True)
+                            .first()
+                        )
+                        if status == VideoProcessingJob.Status.CANCELLED:
+                            raise InterruptedError("Cancelled by visitor.")
 
-            ok, frame = cap.read()
-            if not ok or frame is None:
-                break
+                try:
+                    frame = decoded_frame.to_ndarray(format="bgr24")
+                except (av.error.FFmpegError, ValueError) as exc:
+                    raise RuntimeError(
+                        f"Could not convert decoded video frame {current_frame} to BGR."
+                    ) from exc
+                if frame is None or not frame.size:
+                    raise RuntimeError(
+                        f"Video decoder returned an empty frame at index {current_frame}."
+                    )
 
-            if out_scale < 1.0:
-                frame = cv2.resize(frame, (out_w, out_h), interpolation=cv2.INTER_AREA)
+                if writer is None:
+                    src_h, src_w = frame.shape[:2]
+                    out_scale = min(1.0, 1280.0 / max(src_w, src_h, 1))
+                    out_w = max(2, int(round(src_w * out_scale)))
+                    out_h = max(2, int(round(src_h * out_scale)))
+                    writer = StreamingVideoWriter(output_abs, out_w, out_h, src_fps)
+                    out_w, out_h = writer.width, writer.height
+                    logger.info(
+                        "Video job %s first decoded frame is %dx%d BGR.",
+                        job_id,
+                        src_w,
+                        src_h,
+                    )
 
-            if current_frame % frame_skip == 0:
-                rendered, stats = processor.process_highres(
-                    frame,
-                    faces_enabled=faces_enabled,
-                    eyes_enabled=eyes_enabled,
-                    smiles_enabled=smiles_enabled,
-                    privacy_enabled=privacy_enabled,
-                    max_detect_dim=720,
-                    draw_hud=True,
-                )
-                processed_frames_count += 1
-                face_count = stats["face_count"]
-                eye_count = stats["eye_count"]
-                smile_count = stats["smile_count"]
-                max_faces = max(max_faces, face_count)
-                total_face_detections += face_count
-                eye_detection_frames += int(eye_count > 0)
-                smile_detection_frames += int(smile_count > 0)
-                cached_detections = stats["detections"]
+                if current_frame % frame_skip == 0:
+                    rendered, stats = processor.process_highres(
+                        frame,
+                        faces_enabled=faces_enabled,
+                        eyes_enabled=eyes_enabled,
+                        smiles_enabled=smiles_enabled,
+                        privacy_enabled=privacy_enabled,
+                        processing_mode=processing_mode,
+                        small_face_mode=small_face_mode,
+                        draw_hud=True,
+                    )
+                    processed_frames_count += 1
+                    face_count = stats["face_count"]
+                    eye_count = stats["eye_count"]
+                    smile_count = stats["smile_count"]
+                    max_faces = max(max_faces, face_count)
+                    total_face_detections += face_count
+                    eye_detection_frames += int(eye_count > 0)
+                    smile_detection_frames += int(smile_count > 0)
+                    cached_detections = stats["detections"]
+                    logger.debug(
+                        "Video job %s frame %d: %d faces detected in %.2f ms.",
+                        job_id,
+                        current_frame,
+                        face_count,
+                        stats["processing_time_ms"],
+                    )
 
-                if total_saved_results < MAX_RESULT_ROWS_PER_JOB:
-                    for det in cached_detections:
-                        if total_saved_results >= MAX_RESULT_ROWS_PER_JOB:
-                            break
-                        bx, by, bw, bh = det["box"]
-                        result_buffer.append(
-                            DetectionResult(
+                    if total_saved_results < MAX_RESULT_ROWS_PER_JOB:
+                        for det in cached_detections:
+                            if total_saved_results >= MAX_RESULT_ROWS_PER_JOB:
+                                break
+                            bx, by, bw, bh = det["box"]
+                            result_buffer.append(
+                                DetectionResult(
+                                    session=job.session,
+                                    video_job=job,
+                                    frame_index=current_frame,
+                                    track_id=det["track_id"],
+                                    bbox_x=bx,
+                                    bbox_y=by,
+                                    bbox_w=bw,
+                                    bbox_h=bh,
+                                    confidence=det.get("confidence"),
+                                    eye_count=det["eye_count"],
+                                    smile_count=det["smile_count"],
+                                    landmarks_json=det.get("landmarks", []),
+                                )
+                            )
+                            total_saved_results += 1
+
+                    if current_frame % sample_interval == 0:
+                        record_buffer.append(
+                            DetectionRecord(
                                 session=job.session,
-                                video_job=job,
-                                frame_index=current_frame,
-                                track_id=det["track_id"],
-                                bbox_x=bx,
-                                bbox_y=by,
-                                bbox_w=bw,
-                                bbox_h=bh,
-                                confidence=det.get("confidence"),
-                                eye_count=det["eye_count"],
-                                smile_count=det["smile_count"],
-                                landmarks_json=det.get("landmarks", []),
+                                face_count=face_count,
+                                eye_count=eye_count,
+                                smile_count=smile_count,
                             )
                         )
-                        total_saved_results += 1
-
-                if current_frame % sample_interval == 0:
-                    record_buffer.append(
-                        DetectionRecord(
-                            session=job.session,
-                            face_count=face_count,
-                            eye_count=eye_count,
-                            smile_count=smile_count,
-                        )
+                else:
+                    rendered = _draw_cached_detections(
+                        frame,
+                        cached_detections,
+                        processor.box_color,
+                        privacy_enabled,
+                        blur_mode,
                     )
-            else:
-                rendered = _draw_cached_detections(
-                    frame,
-                    cached_detections,
-                    processor.box_color,
-                    privacy_enabled,
-                    blur_mode,
-                )
 
-            writer.write(rendered)
-            current_frame += 1
+                if out_scale < 1.0:
+                    rendered = cv2.resize(
+                        rendered, (out_w, out_h), interpolation=cv2.INTER_AREA
+                    )
+                writer.write(rendered)
+                current_frame += 1
 
-            now = time.perf_counter()
-            if now - last_db_sync >= 0.4:
-                elapsed = max(now - started_clock, 1e-6)
-                effective_total = max(total_frames, current_frame, 1)
-                progress = min(99.0, (current_frame / effective_total) * 100.0)
-                VideoProcessingJob.objects.filter(pk=job.pk).exclude(
-                    status__in=[
-                        VideoProcessingJob.Status.PAUSED,
-                        VideoProcessingJob.Status.CANCELLED,
-                    ]
-                ).update(
-                    current_frame=current_frame,
-                    total_frames=effective_total,
-                    progress_percent=round(progress, 1),
-                    processed_fps=round(current_frame / elapsed, 2),
-                    max_faces=max_faces,
-                    total_face_detections=total_face_detections,
-                    eye_detection_frames=eye_detection_frames,
-                    smile_detection_frames=smile_detection_frames,
-                    processing_time_seconds=round(elapsed, 2),
-                )
-                if result_buffer:
-                    DetectionResult.objects.bulk_create(result_buffer)
-                    result_buffer.clear()
-                if record_buffer:
-                    DetectionRecord.objects.bulk_create(record_buffer)
-                    record_buffer.clear()
-                last_db_sync = now
+                now = time.perf_counter()
+                if now - last_db_sync >= 0.4:
+                    elapsed = max(now - started_clock, 1e-6)
+                    effective_total = max(total_frames, current_frame, 1)
+                    progress = min(99.0, (current_frame / effective_total) * 100.0)
+                    VideoProcessingJob.objects.filter(pk=job.pk).exclude(
+                        status__in=[
+                            VideoProcessingJob.Status.PAUSED,
+                            VideoProcessingJob.Status.CANCELLED,
+                        ]
+                    ).update(
+                        current_frame=current_frame,
+                        total_frames=effective_total,
+                        progress_percent=round(progress, 1),
+                        processed_fps=round(current_frame / elapsed, 2),
+                        max_faces=max_faces,
+                        total_face_detections=total_face_detections,
+                        eye_detection_frames=eye_detection_frames,
+                        smile_detection_frames=smile_detection_frames,
+                        processing_time_seconds=round(elapsed, 2),
+                    )
+                    if result_buffer:
+                        DetectionResult.objects.bulk_create(result_buffer)
+                        result_buffer.clear()
+                    if record_buffer:
+                        DetectionRecord.objects.bulk_create(record_buffer)
+                        record_buffer.clear()
+                    last_db_sync = now
+        except av.error.FFmpegError as exc:
+            raise RuntimeError(
+                f"Video decoding failed after {current_frame} readable frames. "
+                "The file may be truncated or corrupted."
+            ) from exc
+
+        if current_frame == 0:
+            raise RuntimeError(
+                "Uploaded video contains no readable frames. "
+                "Check that its codec is supported and the file is not corrupted."
+            )
+        logger.info(
+            "Video job %s reached decoder end after %d readable frames "
+            "(reported total=%d).",
+            job_id,
+            current_frame,
+            total_frames,
+        )
 
         if result_buffer:
             DetectionResult.objects.bulk_create(result_buffer)
@@ -418,6 +514,17 @@ def run_video_processing_job(job_id):
         elapsed = max(time.perf_counter() - started_clock, 1e-6)
         avg_fps = current_frame / elapsed
         final_total = max(current_frame, 1)
+        logger.info(
+            "Video job %s completed: decoded=%d, detected_frames=%d, faces=%d, "
+            "max_simultaneous=%d, duration=%.2fs, processing_fps=%.2f.",
+            job_id,
+            current_frame,
+            processed_frames_count,
+            total_face_detections,
+            max_faces,
+            elapsed,
+            avg_fps,
+        )
 
         VideoProcessingJob.objects.filter(pk=job.pk).update(
             status=VideoProcessingJob.Status.COMPLETED,
@@ -476,8 +583,8 @@ def run_video_processing_job(job_id):
             try:
                 writer.close()
             except Exception:
-                pass
-        cap.release()
+                logger.exception("Could not close the output writer for job %s.", job_id)
+        _close_input_container(container, job_id)
         _delete_temp_file(job.input_path)
         VideoProcessingJob.objects.filter(pk=job.pk).update(input_path="")
         close_old_connections()

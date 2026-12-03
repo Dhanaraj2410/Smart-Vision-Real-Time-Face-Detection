@@ -14,6 +14,8 @@ from django.conf import settings
 from django.db import DatabaseError, close_old_connections
 from django.utils import timezone
 
+from smart_vision import config
+
 from .models import DetectionRecord, DetectionSession
 from .processing import VisionFrameProcessor
 
@@ -79,8 +81,8 @@ class StreamOptions:
         self.landmarks_enabled = False
         self.show_confidence = True
         self.model_name = settings.DEFAULT_DETECTOR_MODEL
-        self.confidence_threshold = 0.60
-        self.min_face_size = 40
+        self.confidence_threshold = config.DEFAULT_CONFIDENCE_THRESHOLD
+        self.min_face_size = config.MIN_FACE_SIZE[0]
         self.box_color = "sky"
         self.blur_mode = "pixelate"
         self.data_channel = None

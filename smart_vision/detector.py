@@ -193,6 +193,7 @@ class YuNetFaceDetector(FeatureAnalyzerMixin, BaseFaceDetector):
             raise FileNotFoundError(
                 f"YuNet model weights were not found at {self.model_path}."
             )
+        logger.info("Loading YuNet face detector weights from %s.", self.model_path)
         self._init_feature_cascades()
         self._lock = threading.Lock()
         self._detector = cv2.FaceDetectorYN.create(

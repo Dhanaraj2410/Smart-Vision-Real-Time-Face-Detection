@@ -6,7 +6,7 @@ A computer-vision application with both a standalone Python/OpenCV desktop mode 
 
 ## Features
 
-- Real-time face detection using Haar Cascade
+- Desktop face detection using OpenCV Haar Cascades
 - Eye detection within each detected face
 - Smile-pattern detection within the lower face region
 - Temporary face tracking IDs using centroid distance
@@ -28,6 +28,10 @@ A computer-vision application with both a standalone Python/OpenCV desktop mode 
 - A signed, HttpOnly browser identifier scopes session analytics and saved media; it is not a user account
 - Django admin remains separately available at `/admin/` for authorized maintenance
 - Browser webcam permission through `getUserMedia()` and server-side video processing with `aiortc`
+- Image/video uploads use OpenCV YuNet by default, with selectable Haar Cascade fallback
+- Crowded/high-resolution uploads can use overlapping native-resolution tiles with duplicate-box suppression
+- Adjustable detection model, confidence threshold, minimum face size, small-face mode and balanced/high-accuracy/fast profiles
+- Uploaded video is decoded frame by frame at source resolution before the annotated export is resized
 - Select an available browser camera and capture resolution before starting a live session
 - Live face, eye and smile-pattern detection with temporary tracking IDs, processing FPS, peak faces and processed-frame totals
 - Face/eye/smile detection toggles, pause/resume, privacy blur, screenshot and recording controls
@@ -57,10 +61,31 @@ A computer-vision application with both a standalone Python/OpenCV desktop mode 
 Browser getUserMedia
   -> WebRTC offer via Django ASGI endpoint
   -> aiortc receives frames
-  -> OpenCV YuNet (with Haar Cascade fallback) + centroid tracking
+  -> OpenCV YuNet (with Haar Cascade option/fallback) + centroid tracking
   -> annotated video returned over WebRTC
   -> aggregated session data stored in Django ORM/MySQL
 ```
+
+## Uploaded image and video detection
+
+The web upload pipeline defaults to OpenCV YuNet (`smart_vision/weights/face_detection_yunet_2023mar.onnx`), a compact CPU-capable ONNX detector already included with the project. Its model and weights are distributed through the [OpenCV Zoo YuNet project](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet). Haar Cascade remains available as a fallback and selectable model. No face recognition or identity matching is performed.
+
+YuNet was retained over adding SCRFD or MediaPipe dependencies because the project already bundles its MIT-licensed weights and OpenCV supports CPU inference. OpenCV Zoo publishes WIDER Face validation AP scores of 0.834 (easy), 0.824 (medium), and 0.708 (hard) for YuNet. These upstream benchmark figures are not measurements of this application or proof that every crowd face will be detected.
+
+Large images and video frames are first analyzed at a profile-selected scale and, when **Small-face mode** is enabled, also scanned in overlapping tiles from the original-resolution frame. Tile coordinates and landmarks are mapped back to the source frame, then overlapping boxes are deduplicated with IoU-based suppression. Video output is resized only after detection and annotation; the selected frame interval defaults to every frame.
+
+| Setting | Balanced default | Other choices |
+|---|---:|---|
+| Detector | YuNet | Haar Cascade |
+| Confidence threshold | 0.45 | 0.20–0.95 |
+| Minimum face size | 16 source pixels | 16–200 px in the UI |
+| Processing profile | Balanced | High accuracy or Fast |
+| Small-face mode | Enabled | Disable to skip tile scans |
+| Video frame interval | Every frame | Every 2nd, 3rd or 5th frame |
+
+High-accuracy mode uses smaller overlapping tiles and a larger full-frame inference scale; Fast mode uses a lower full-frame scale and larger tiles. Tiling can increase CPU time substantially on 4K images and video. YuNet is lightweight and practical for CPU deployment, but profile/tiling changes have not yet been benchmarked against a labeled crowd-image dataset; they do not guarantee that every visible face will be found. Extreme profiles, occlusion, motion blur, poor lighting and faces below the detector's useful pixel range can still reduce recall.
+
+The video worker logs decoder metadata and frame-level detection counts at debug level. A video that opens but yields no readable frames is marked failed with a decoder/codec error instead of being reported as a successful zero-frame result. Synthetic video workflow tests verify decoding, encoding and error handling; they are not accuracy benchmarks.
 
 ## Project structure
 
@@ -266,9 +291,11 @@ python -m unittest discover -s tests -v
 node --check static/js/live_detection.js
 ```
 
-The synthetic WebRTC test uses generated frames and does not require an
-attached physical webcam. MySQL connectivity and real-browser permission
-flows must be checked against the developer's configured database/browser.
+The WebRTC and upload-video tests use generated frames and do not require an
+attached physical webcam or external image datasets. They verify pipeline
+behavior, not face-detection recall. MySQL connectivity and real-browser
+permission flows must be checked against the developer's configured
+database/browser.
 
 ## Desktop keyboard controls
 
@@ -364,9 +391,20 @@ not be used with a cutoff shorter than the maximum expected live session.
 - Install OpenCV in the active virtual environment: `python -m pip install --upgrade opencv-python`.
 - Do not install `opencv-python` and `opencv-contrib-python` together in the same environment unless you know how to manage the shared `cv2` package.
 
+**Crowded images or small faces are missed**
+- Keep **Small-face mode** enabled and try the **High accuracy** profile.
+- Lower the confidence threshold carefully or reduce the minimum face size; both can increase false positives.
+- YuNet still has limits with tiny, profile, occluded or blurred faces. Review the selected model shown with the image results.
+
+**Uploaded video fails or has no decoded frames**
+- Check the worker logs for decoder, codec, frame-count and model details.
+- Re-export a corrupted or unsupported source as a standard H.264 MP4, then retry.
+- Keep frame interval at **Every frame** when faces may appear only briefly; larger intervals can skip them.
+
 **Slow performance**
 - Reduce camera resolution or increase face `scaleFactor`.
 - Reduce `minNeighbors` only if you need more detections; this can increase false positives.
+- For large uploads, switch from High accuracy to Balanced or Fast, or disable Small-face mode.
 
 **No smile detection**
 - Smile Haar Cascades can be inconsistent. Face the camera, use even lighting and adjust `SMILE_MIN_NEIGHBORS` in `smart_vision/config.py`.
@@ -422,7 +460,7 @@ empty commits or rewrite existing history to inflate the commit count.
 
 ## Suggested future improvements
 
-1. Replace Haar Cascades with a modern detector and benchmark accuracy/performance.
+1. Benchmark YuNet and alternative CPU/GPU detectors against a licensed, labeled crowd-face dataset before changing the default model.
 2. Add a private cloud object-storage backend with lifecycle policies for media.
 3. Add browser-based accessibility improvements and localized UI strings.
 4. Add a dedicated SFU/media service for deployments requiring many concurrent streams.
@@ -430,8 +468,8 @@ empty commits or rewrite existing history to inflate the commit count.
 ## Resume description
 
 **Smart Vision – Real-Time Face, Eye & Smile Detection | Python, OpenCV, Computer Vision**
-- Built a Python/OpenCV desktop application and a Django web application for real-time face, eye and smile-pattern detection.
-- Integrated browser webcam capture with aiortc/WebRTC and server-side Haar Cascade processing, temporary centroid tracking, FPS monitoring and privacy blur.
+- Built a Python/OpenCV desktop application and Django web application for real-time face, eye and smile-pattern detection.
+- Integrated YuNet and Haar Cascade detection, overlapping small-face image/video tiling, frame-by-frame annotated video export, temporary tracking, and WebRTC live processing.
 - Implemented anonymous browser-scoped session analytics, private screenshot/recording storage, dashboard visualizations and CSV exports using Django ORM with MySQL deployment support.
 
 **Deployment status:** The repository contains deployment configuration guidance, but no public instance has been deployed. A final live URL requires a hosting provider, domain, TURN service, and configured MySQL credentials.

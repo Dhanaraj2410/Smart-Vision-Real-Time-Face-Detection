@@ -1,6 +1,8 @@
 from django import forms
 from django.conf import settings
 
+from smart_vision import config as cv_config
+
 from .models import DetectionSession, VisitorIdentity
 from .validators import validate_image_upload, validate_recording, validate_video_header
 
@@ -136,11 +138,25 @@ class ImageDetectionForm(forms.Form):
         initial="yunet",
     )
     confidence_threshold = forms.FloatField(
-        required=False, min_value=0.1, max_value=0.99, initial=0.6
+        required=False,
+        min_value=0.1,
+        max_value=0.99,
+        initial=cv_config.DEFAULT_UPLOAD_CONFIDENCE_THRESHOLD,
     )
     min_face_size = forms.IntegerField(
-        required=False, min_value=16, max_value=400, initial=40
+        required=False, min_value=16, max_value=400,
+        initial=cv_config.DEFAULT_UPLOAD_MIN_FACE_SIZE,
     )
+    processing_mode = forms.ChoiceField(
+        required=False,
+        choices=[
+            ("high_accuracy", "High accuracy"),
+            ("balanced", "Balanced"),
+            ("fast", "Fast"),
+        ],
+        initial="balanced",
+    )
+    small_face_mode = forms.BooleanField(required=False)
     box_color = forms.CharField(required=False, max_length=24, initial="sky")
     blur_mode = forms.ChoiceField(
         required=False,
@@ -168,11 +184,25 @@ class VideoUploadForm(forms.Form):
         initial="yunet",
     )
     confidence_threshold = forms.FloatField(
-        required=False, min_value=0.1, max_value=0.99, initial=0.6
+        required=False,
+        min_value=0.1,
+        max_value=0.99,
+        initial=cv_config.DEFAULT_UPLOAD_CONFIDENCE_THRESHOLD,
     )
     min_face_size = forms.IntegerField(
-        required=False, min_value=16, max_value=400, initial=40
+        required=False, min_value=16, max_value=400,
+        initial=cv_config.DEFAULT_UPLOAD_MIN_FACE_SIZE,
     )
+    processing_mode = forms.ChoiceField(
+        required=False,
+        choices=[
+            ("high_accuracy", "High accuracy"),
+            ("balanced", "Balanced"),
+            ("fast", "Fast"),
+        ],
+        initial="balanced",
+    )
+    small_face_mode = forms.BooleanField(required=False)
     frame_skip = forms.IntegerField(
         required=False, min_value=1, max_value=10, initial=1
     )

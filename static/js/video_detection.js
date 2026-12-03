@@ -150,6 +150,8 @@
     const form = new FormData();
     form.append("video", selectedFile);
     form.append("model_name", document.getElementById("vidModel").value);
+    form.append("processing_mode", document.getElementById("vidProcessingMode").value);
+    form.append("small_face_mode", document.getElementById("vidSmallFaceMode").checked ? "true" : "false");
     form.append("confidence_threshold", confidenceSlider.value);
     form.append("min_face_size", minFaceSlider.value);
     form.append("frame_skip", document.getElementById("vidFrameSkip").value);
@@ -215,6 +217,8 @@
       document.getElementById("jobProcFps").textContent = Number(data.processed_fps).toFixed(1);
       document.getElementById("vidMaxFaces").textContent = data.max_faces;
       document.getElementById("vidTotalFaces").textContent = data.total_face_detections;
+      document.getElementById("vidDetectorInfo").textContent =
+        `${data.model_used} · ${data.processing_mode} · ${data.small_face_mode ? "small-face tiles on" : "tiles off"}`;
       document.getElementById("vidProcFps").textContent = Number(data.processed_fps).toFixed(1);
       document.getElementById("vidElapsed").textContent = Number(data.processing_time_seconds).toFixed(1);
 
