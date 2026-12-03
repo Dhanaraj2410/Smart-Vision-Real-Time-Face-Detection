@@ -474,6 +474,13 @@ class VideoDetectionWorkflowTests(TestCase):
 
 
 class LiveStreamOptionsAndDashboardTests(TestCase):
+    def test_live_workspace_exposes_camera_device_selection(self):
+        response = self.client.get("/detect/live/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'id="cameraDevice"')
+        self.assertContains(response, "Default camera")
+
     def test_stream_options_validates_extended_detector_controls(self):
         options = StreamOptions()
         accepted = options.update(

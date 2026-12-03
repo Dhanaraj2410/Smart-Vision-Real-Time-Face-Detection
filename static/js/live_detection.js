@@ -10,6 +10,7 @@
   const downloadRecordingLink = document.getElementById("downloadRecordingLink");
   const statusBadge = document.getElementById("connectionStatus");
   const canvas = document.getElementById("captureCanvas");
+  const cameraDeviceSelect = document.getElementById("cameraDevice");
   const resolutionSelect = document.getElementById("cameraResolution");
   const modelSelect = document.getElementById("modelSelect");
   const confidenceSlider = document.getElementById("confidenceThreshold");
@@ -157,11 +158,37 @@
   function selectedResolution() {
     const raw = resolutionSelect ? resolutionSelect.value : "640x480";
     const [w, h] = raw.split("x").map(Number);
-    return {
+    const constraints = {
       width: { ideal: w || 640, max: w || 640 },
       height: { ideal: h || 480, max: h || 480 },
       frameRate: { ideal: 15, max: 20 },
     };
+    if (cameraDeviceSelect?.value) {
+      constraints.deviceId = { exact: cameraDeviceSelect.value };
+    }
+    return constraints;
+  }
+
+  async function refreshCameraDevices(selectedDeviceId) {
+    if (!cameraDeviceSelect || !navigator.mediaDevices?.enumerateDevices) return;
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const cameras = devices.filter((device) => device.kind === "videoinput");
+      const selected = selectedDeviceId || cameraDeviceSelect.value;
+      cameraDeviceSelect.replaceChildren(
+        new Option("Default camera", "")
+      );
+      cameras.forEach((camera, index) => {
+        cameraDeviceSelect.add(
+          new Option(camera.label || `Camera ${index + 1}`, camera.deviceId)
+        );
+      });
+      if (cameras.some((camera) => camera.deviceId === selected)) {
+        cameraDeviceSelect.value = selected;
+      }
+    } catch {
+      showMessage("Could not list available cameras.", "warning");
+    }
   }
 
   async function startCamera() {
@@ -186,6 +213,9 @@
         audio: false,
         video: selectedResolution(),
       });
+      await refreshCameraDevices(
+        localStream.getVideoTracks()[0]?.getSettings().deviceId
+      );
 
       const currentPeer = new RTCPeerConnection({ iceServers });
       peer = currentPeer;
@@ -529,6 +559,17 @@
       if (peer) {
         showMessage("Stop and restart camera to apply the new capture resolution.", "info");
       }
+      if (cameraDeviceSelect) {
+        cameraDeviceSelect.addEventListener("change", () => {
+          if (peer) {
+            showMessage("Stop and restart camera to apply the selected device.", "info");
+          }
+        });
+      }
+      navigator.mediaDevices?.addEventListener?.("devicechange", () => {
+        refreshCameraDevices();
+      });
+      refreshCameraDevices();
     });
   }
 
