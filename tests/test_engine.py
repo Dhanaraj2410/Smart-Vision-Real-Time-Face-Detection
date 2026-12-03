@@ -84,6 +84,13 @@ class EngineAndTrackerTests(unittest.TestCase):
         self.assertIn("brightness", quality)
         self.assertIn("quality_label", quality)
 
+    def test_quality_check_accepts_grayscale_and_rejects_unsupported_shapes(self):
+        grayscale_quality = assess_image_quality(np.zeros((40, 50), dtype=np.uint8))
+
+        self.assertEqual(grayscale_quality["brightness"], 0.0)
+        with self.assertRaisesRegex(ValueError, "grayscale or BGR"):
+            assess_image_quality(np.zeros((40, 50, 4), dtype=np.uint8))
+
     def test_face_crops_skip_outside_boxes_and_clip_partial_boxes(self):
         frame = np.zeros((20, 30, 3), dtype=np.uint8)
         crops = extract_face_crops(

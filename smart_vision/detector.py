@@ -357,7 +357,7 @@ class FaceDetectorEngine:
 
 
 def assess_image_quality(frame):
-    """Compute basic brightness, contrast, and sharpness diagnostics."""
+    """Compute basic brightness, contrast, and sharpness for grayscale or BGR."""
     if frame is None or not frame.size:
         return {
             "sharpness": 0.0,
@@ -366,7 +366,12 @@ def assess_image_quality(frame):
             "quality_label": "Unknown",
             "warnings": ["Empty image frame."],
         }
-    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    if frame.ndim == 2:
+        gray = frame
+    elif frame.ndim == 3 and frame.shape[2] == 3:
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    else:
+        raise ValueError("Image quality assessment expects a grayscale or BGR frame.")
     sharpness = float(cv2.Laplacian(gray, cv2.CV_64F).var())
     brightness = float(np.mean(gray))
     contrast = float(np.std(gray))
