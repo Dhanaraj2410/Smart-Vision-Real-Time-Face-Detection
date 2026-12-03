@@ -28,6 +28,7 @@ A computer-vision application with both a standalone Python/OpenCV desktop mode 
 - A signed, HttpOnly browser identifier scopes session analytics and saved media; it is not a user account
 - Django admin remains separately available at `/admin/` for authorized maintenance
 - Browser webcam permission through `getUserMedia()` and server-side video processing with `aiortc`
+- Select an available browser camera and capture resolution before starting a live session
 - Live face, eye and smile-pattern detection with temporary tracking IDs, processing FPS, peak faces and processed-frame totals
 - Face/eye/smile detection toggles, pause/resume, privacy blur, screenshot and recording controls
 - Visitor-scoped session history with status/date filters, metric sorting, pagination, range summaries, and filtered CSV export
@@ -36,6 +37,7 @@ A computer-vision application with both a standalone Python/OpenCV desktop mode 
 - Separately paginated screenshot and recording galleries
 - Visitor-selected media retention (manual, 30, 90, or 365 days); session analytics are retained
 - MySQL-backed production configuration using environment variables; SQLite is available only as a local development/test fallback
+- Background video jobs use a bounded local executor by default, with optional Celery dispatch when a broker is configured
 - Django admin, health endpoint, upload/session limits and WebRTC session capacity limits
 - `/healthz/` liveness probe and `/readyz/` database readiness probe
 
@@ -55,7 +57,7 @@ A computer-vision application with both a standalone Python/OpenCV desktop mode 
 Browser getUserMedia
   -> WebRTC offer via Django ASGI endpoint
   -> aiortc receives frames
-  -> OpenCV Haar Cascade + centroid tracking
+  -> OpenCV YuNet (with Haar Cascade fallback) + centroid tracking
   -> annotated video returned over WebRTC
   -> aggregated session data stored in Django ORM/MySQL
 ```
