@@ -1,13 +1,32 @@
 import unittest
+from datetime import datetime
+from pathlib import Path
+import tempfile
 
 import numpy as np
 
+from smart_vision.app import timestamped_output_path
 from smart_vision.detector import FaceDetectorEngine, assess_image_quality
 from smart_vision.tracker import FaceTracker
 from detection.processing import VisionFrameProcessor
 
 
 class EngineAndTrackerTests(unittest.TestCase):
+    def test_output_paths_do_not_collide_within_the_same_second(self):
+        first = datetime(2026, 12, 3, 23, 45, 10, 123456)
+        second = datetime(2026, 12, 3, 23, 45, 10, 654321)
+        with tempfile.TemporaryDirectory() as output_dir:
+            paths = {
+                timestamped_output_path(
+                    Path(output_dir), "screenshot", ".jpg", first
+                ),
+                timestamped_output_path(
+                    Path(output_dir), "screenshot", ".jpg", second
+                ),
+            }
+
+        self.assertEqual(len(paths), 2)
+
     def test_face_tracker_preserves_ids_across_brief_occlusion(self):
         tracker = FaceTracker(max_distance=80, max_disappeared=2)
         first = tracker.update([(20, 20, 60, 60)])

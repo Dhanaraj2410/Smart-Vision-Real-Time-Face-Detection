@@ -25,6 +25,12 @@ def draw_label(frame, text, position, color=(255, 255, 255), scale=0.55):
                 scale, color, 2, cv2.LINE_AA)
 
 
+def timestamped_output_path(directory, stem, suffix, now=None):
+    """Build a timestamped output path that remains unique within one second."""
+    timestamp = (now or datetime.now()).strftime("%Y%m%d_%H%M%S_%f")
+    return directory / f"{stem}_{timestamp}{suffix}"
+
+
 def run():
     detector = VisionDetector()
     tracker = CentroidTracker()
@@ -176,16 +182,22 @@ def run():
             elif key == ord("h"):
                 show_help = not show_help
             elif key == ord("s"):
-                stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-                path = config.SCREENSHOT_DIR / f"smart_vision_{stamp}.jpg"
+                path = timestamped_output_path(
+                    config.SCREENSHOT_DIR,
+                    "smart_vision",
+                    ".jpg",
+                )
                 if cv2.imwrite(str(path), frame):
                     print(f"Screenshot saved: {path}")
                 else:
                     print(f"Could not save screenshot: {path}")
             elif key == ord("r"):
                 if not recording:
-                    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-                    path = config.RECORDING_DIR / f"smart_vision_{stamp}.mp4"
+                    path = timestamped_output_path(
+                        config.RECORDING_DIR,
+                        "smart_vision",
+                        ".mp4",
+                    )
                     height, width = frame.shape[:2]
                     fourcc = cv2.VideoWriter_fourcc(*"mp4v")
                     video_writer = cv2.VideoWriter(
