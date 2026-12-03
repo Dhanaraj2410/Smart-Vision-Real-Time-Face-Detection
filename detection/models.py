@@ -34,6 +34,11 @@ class VisitorIdentity(models.Model):
 
 
 class DetectionSession(models.Model):
+    class Mode(models.TextChoices):
+        LIVE = "live", "Live Camera"
+        IMAGE = "image", "Image Upload"
+        VIDEO = "video", "Video Upload"
+
     class Status(models.TextChoices):
         ACTIVE = "active", "Active"
         COMPLETED = "completed", "Completed"
@@ -54,6 +59,12 @@ class DetectionSession(models.Model):
         related_name="detection_sessions",
     )
     session_id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    mode = models.CharField(
+        max_length=16,
+        choices=Mode.choices,
+        default=Mode.LIVE,
+    )
+    model_name = models.CharField(max_length=32, default="yunet")
     started_at = models.DateTimeField(auto_now_add=True)
     ended_at = models.DateTimeField(null=True, blank=True)
     total_frames = models.PositiveIntegerField(default=0)
@@ -65,6 +76,11 @@ class DetectionSession(models.Model):
         default=0,
         validators=[MinValueValidator(0)],
     )
+    processing_duration_ms = models.FloatField(
+        default=0.0,
+        validators=[MinValueValidator(0)],
+    )
+    settings_snapshot = models.JSONField(default=dict, blank=True)
     status = models.CharField(
         max_length=12,
         choices=Status.choices,
@@ -81,6 +97,10 @@ class DetectionSession(models.Model):
             models.Index(
                 fields=("visitor", "-started_at"),
                 name="session_visitor_started_idx",
+            ),
+            models.Index(
+                fields=("visitor", "mode", "-started_at"),
+                name="session_vis_mode_start_idx",
             ),
             models.Index(
                 fields=("status", "started_at"),
@@ -103,7 +123,7 @@ class DetectionSession(models.Model):
 
     def __str__(self):
         owner = self.user or self.visitor
-        return f"{owner} · {self.started_at:%Y-%m-%d %H:%M}"
+        return f"{owner} · {self.get_mode_display()} · {self.started_at:%Y-%m-%d %H:%M}"
 
 
 class DetectionRecord(models.Model):
@@ -130,7 +150,180 @@ class DetectionRecord(models.Model):
         return f"{self.session.session_id} · {self.timestamp:%H:%M:%S}"
 
 
+class ImageProcessingRecord(models.Model):
+    record_id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    visitor = models.ForeignKey(
+        VisitorIdentity,
+        on_delete=models.CASCADE,
+        related_name="image_records",
+    )
+    session = models.ForeignKey(
+        DetectionSession,
+        on_delete=models.CASCADE,
+        related_name="image_records",
+    )
+    original_filename = models.CharField(max_length=255)
+    image_format = models.CharField(max_length=16)
+    width = models.PositiveIntegerField(default=0)
+    height = models.PositiveIntegerField(default=0)
+    file_size_bytes = models.PositiveBigIntegerField(default=0)
+    model_used = models.CharField(max_length=32, default="yunet")
+    confidence_threshold = models.FloatField(default=0.6)
+    min_face_size = models.PositiveIntegerField(default=40)
+    faces_detected = models.PositiveSmallIntegerField(default=0)
+    eye_detections = models.PositiveSmallIntegerField(default=0)
+    smile_detections = models.PositiveSmallIntegerField(default=0)
+    processing_time_ms = models.FloatField(default=0.0)
+    quality_metrics = models.JSONField(default=dict, blank=True)
+    detections_json = models.JSONField(default=list, blank=True)
+    settings_json = models.JSONField(default=dict, blank=True)
+    temp_annotated_path = models.CharField(max_length=500, blank=True)
+    is_saved = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ("-created_at",)
+        indexes = [
+            models.Index(
+                fields=("visitor", "-created_at"),
+                name="imgrec_visitor_created_idx",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Image {self.record_id} · {self.faces_detected} faces"
+
+
+class VideoProcessingJob(models.Model):
+    class Status(models.TextChoices):
+        QUEUED = "queued", "Queued"
+        PROCESSING = "processing", "Processing"
+        PAUSED = "paused", "Paused"
+        COMPLETED = "completed", "Completed"
+        CANCELLED = "cancelled", "Cancelled"
+        FAILED = "failed", "Failed"
+
+    job_id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    visitor = models.ForeignKey(
+        VisitorIdentity,
+        on_delete=models.CASCADE,
+        related_name="video_jobs",
+    )
+    session = models.ForeignKey(
+        DetectionSession,
+        on_delete=models.CASCADE,
+        related_name="video_jobs",
+    )
+    original_filename = models.CharField(max_length=255)
+    video_format = models.CharField(max_length=16)
+    file_size_bytes = models.PositiveBigIntegerField(default=0)
+    input_path = models.CharField(max_length=500, blank=True)
+    output_path = models.CharField(max_length=500, blank=True)
+    status = models.CharField(
+        max_length=16,
+        choices=Status.choices,
+        default=Status.QUEUED,
+    )
+    progress_percent = models.FloatField(default=0.0)
+    current_frame = models.PositiveIntegerField(default=0)
+    total_frames = models.PositiveIntegerField(default=0)
+    duration_seconds = models.FloatField(default=0.0)
+    width = models.PositiveIntegerField(default=0)
+    height = models.PositiveIntegerField(default=0)
+    source_fps = models.FloatField(default=0.0)
+    processed_fps = models.FloatField(default=0.0)
+    max_faces = models.PositiveSmallIntegerField(default=0)
+    total_face_detections = models.PositiveBigIntegerField(default=0)
+    eye_detection_frames = models.PositiveIntegerField(default=0)
+    smile_detection_frames = models.PositiveIntegerField(default=0)
+    processing_time_seconds = models.FloatField(default=0.0)
+    frame_skip = models.PositiveSmallIntegerField(default=1)
+    model_used = models.CharField(max_length=32, default="yunet")
+    confidence_threshold = models.FloatField(default=0.6)
+    min_face_size = models.PositiveIntegerField(default=40)
+    settings_json = models.JSONField(default=dict, blank=True)
+    celery_task_id = models.CharField(max_length=255, blank=True)
+    error_message = models.TextField(blank=True)
+    is_saved = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    started_at = models.DateTimeField(null=True, blank=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ("-created_at",)
+        indexes = [
+            models.Index(
+                fields=("visitor", "-created_at"),
+                name="vidjob_visitor_created_idx",
+            ),
+            models.Index(
+                fields=("status", "created_at"),
+                name="vidjob_status_created_idx",
+            ),
+        ]
+
+    @property
+    def is_terminal(self):
+        return self.status in {
+            self.Status.COMPLETED,
+            self.Status.CANCELLED,
+            self.Status.FAILED,
+        }
+
+    def __str__(self):
+        return f"Video job {self.job_id} ({self.get_status_display()})"
+
+
+class DetectionResult(models.Model):
+    session = models.ForeignKey(
+        DetectionSession,
+        on_delete=models.CASCADE,
+        related_name="detection_results",
+    )
+    image_record = models.ForeignKey(
+        ImageProcessingRecord,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="results",
+    )
+    video_job = models.ForeignKey(
+        VideoProcessingJob,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="results",
+    )
+    frame_index = models.PositiveIntegerField(default=0)
+    track_id = models.PositiveIntegerField(default=1)
+    bbox_x = models.IntegerField(default=0)
+    bbox_y = models.IntegerField(default=0)
+    bbox_w = models.PositiveIntegerField(default=0)
+    bbox_h = models.PositiveIntegerField(default=0)
+    confidence = models.FloatField(null=True, blank=True)
+    eye_count = models.PositiveSmallIntegerField(default=0)
+    smile_count = models.PositiveSmallIntegerField(default=0)
+    landmarks_json = models.JSONField(default=list, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ("frame_index", "track_id")
+        indexes = [
+            models.Index(
+                fields=("session", "frame_index"),
+                name="detres_session_frame_idx",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Face #{self.track_id} @ frame {self.frame_index}"
+
+
 class SavedScreenshot(models.Model):
+    class SourceMode(models.TextChoices):
+        LIVE = "live", "Live Camera"
+        IMAGE = "image", "Image Upload"
+
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
@@ -157,6 +350,13 @@ class SavedScreenshot(models.Model):
             validate_screenshot,
         ],
     )
+    source_mode = models.CharField(
+        max_length=16,
+        choices=SourceMode.choices,
+        default=SourceMode.LIVE,
+    )
+    title = models.CharField(max_length=160, blank=True)
+    faces_detected = models.PositiveSmallIntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -195,6 +395,10 @@ class SavedScreenshot(models.Model):
 
 
 class SavedRecording(models.Model):
+    class SourceMode(models.TextChoices):
+        LIVE = "live", "Live Camera"
+        VIDEO = "video", "Video Upload"
+
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
@@ -224,6 +428,13 @@ class SavedRecording(models.Model):
     duration_seconds = models.PositiveIntegerField(
         validators=[MinValueValidator(1)],
     )
+    source_mode = models.CharField(
+        max_length=16,
+        choices=SourceMode.choices,
+        default=SourceMode.LIVE,
+    )
+    title = models.CharField(max_length=160, blank=True)
+    faces_detected = models.PositiveSmallIntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

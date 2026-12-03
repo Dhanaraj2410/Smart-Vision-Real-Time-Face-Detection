@@ -53,6 +53,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "detection.middleware.VisitorIdentityMiddleware",
     "detection.middleware.DatabaseErrorHandlerMiddleware",
@@ -156,9 +157,50 @@ STATIC_ROOT = BASE_DIR / "staticfiles"
 STATICFILES_DIRS = [BASE_DIR / "static"]
 MEDIA_URL = "media/"
 MEDIA_ROOT = BASE_DIR / "media"
+
 MAX_UPLOAD_SIZE = int(os.getenv("MAX_UPLOAD_SIZE", str(50 * 1024 * 1024)))
 if MAX_UPLOAD_SIZE < 1:
     raise RuntimeError("MAX_UPLOAD_SIZE must be a positive number of bytes.")
+
+MAX_IMAGE_UPLOAD_SIZE = int(
+    os.getenv("MAX_IMAGE_UPLOAD_SIZE", str(min(MAX_UPLOAD_SIZE, 15 * 1024 * 1024)))
+)
+MAX_VIDEO_UPLOAD_SIZE = int(os.getenv("MAX_VIDEO_UPLOAD_SIZE", str(MAX_UPLOAD_SIZE)))
+MAX_VIDEO_DURATION_SECONDS = int(os.getenv("MAX_VIDEO_DURATION_SECONDS", "180"))
+MAX_VIDEO_FRAMES = int(os.getenv("MAX_VIDEO_FRAMES", "5400"))
+VIDEO_PROCESSING_CONCURRENCY = int(os.getenv("VIDEO_PROCESSING_CONCURRENCY", "2"))
+TEMP_JOB_EXPIRY_HOURS = int(os.getenv("TEMP_JOB_EXPIRY_HOURS", "24"))
+DEFAULT_DETECTOR_MODEL = os.getenv("DEFAULT_DETECTOR_MODEL", "yunet").strip().lower()
+
+if min(
+    MAX_IMAGE_UPLOAD_SIZE,
+    MAX_VIDEO_UPLOAD_SIZE,
+    MAX_VIDEO_DURATION_SECONDS,
+    MAX_VIDEO_FRAMES,
+    VIDEO_PROCESSING_CONCURRENCY,
+    TEMP_JOB_EXPIRY_HOURS,
+) < 1:
+    raise RuntimeError("Upload, video processing, and cleanup limits must be positive.")
+
+CELERY_BROKER_URL = os.getenv("CELERY_BROKER_URL", "").strip()
+CELERY_RESULT_BACKEND = (
+    os.getenv("CELERY_RESULT_BACKEND", "").strip()
+    or CELERY_BROKER_URL
+    or "cache+memory://"
+)
+CELERY_TASK_ALWAYS_EAGER = env_bool("CELERY_TASK_ALWAYS_EAGER", False)
+CELERY_ACCEPT_CONTENT = ["json"]
+CELERY_TASK_SERIALIZER = "json"
+CELERY_RESULT_SERIALIZER = "json"
+CELERY_TIMEZONE = TIME_ZONE
+CELERY_TASK_TRACK_STARTED = True
+VIDEO_TASK_BACKEND = (
+    os.getenv("VIDEO_TASK_BACKEND", "celery" if CELERY_BROKER_URL else "local")
+    .strip()
+    .lower()
+)
+if VIDEO_TASK_BACKEND not in {"celery", "local"}:
+    raise RuntimeError("VIDEO_TASK_BACKEND must be 'celery' or 'local'.")
 
 SESSION_COOKIE_HTTPONLY = True
 CSRF_COOKIE_HTTPONLY = False
@@ -205,3 +247,29 @@ if min(
     WEBRTC_MAX_SESSIONS_PER_VISITOR,
 ) < 1:
     raise RuntimeError("WebRTC session limits and TURN TTL must be positive.")
+
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {
+        "standard": {
+            "format": "[{asctime}] {levelname} {name}: {message}",
+            "style": "{",
+        },
+    },
+    "handlers": {
+        "console": {
+            "class": "logging.StreamHandler",
+            "formatter": "standard",
+        },
+    },
+    "root": {
+        "handlers": ["console"],
+        "level": os.getenv("LOG_LEVEL", "INFO" if not DEBUG else "WARNING"),
+    },
+    "loggers": {
+        "detection": {"level": "INFO"},
+        "dashboard": {"level": "INFO"},
+        "smart_vision": {"level": "INFO"},
+    },
+}

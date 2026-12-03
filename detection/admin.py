@@ -2,9 +2,12 @@ from django.contrib import admin
 
 from .models import (
     DetectionRecord,
+    DetectionResult,
     DetectionSession,
+    ImageProcessingRecord,
     SavedRecording,
     SavedScreenshot,
+    VideoProcessingJob,
     VisitorIdentity,
 )
 
@@ -20,6 +23,8 @@ class DetectionRecordInline(admin.TabularInline):
 class DetectionSessionAdmin(admin.ModelAdmin):
     list_display = (
         "session_id",
+        "mode",
+        "model_name",
         "user",
         "visitor",
         "started_at",
@@ -28,7 +33,7 @@ class DetectionSessionAdmin(admin.ModelAdmin):
         "max_faces",
         "average_fps",
     )
-    list_filter = ("status", "started_at")
+    list_filter = ("mode", "status", "model_name", "started_at")
     date_hierarchy = "started_at"
     search_fields = (
         "session_id",
@@ -46,6 +51,7 @@ class DetectionSessionAdmin(admin.ModelAdmin):
         "eye_detection_frames",
         "smile_detection_frames",
         "average_fps",
+        "processing_duration_ms",
     )
     inlines = (DetectionRecordInline,)
 
@@ -76,12 +82,71 @@ class DetectionRecordAdmin(admin.ModelAdmin):
     )
 
 
+@admin.register(ImageProcessingRecord)
+class ImageProcessingRecordAdmin(admin.ModelAdmin):
+    list_display = (
+        "record_id",
+        "original_filename",
+        "image_format",
+        "faces_detected",
+        "model_used",
+        "processing_time_ms",
+        "is_saved",
+        "created_at",
+    )
+    list_filter = ("image_format", "model_used", "is_saved", "created_at")
+    search_fields = ("record_id", "original_filename", "visitor__visitor_id__exact")
+    readonly_fields = ("record_id", "created_at")
+
+
+@admin.register(VideoProcessingJob)
+class VideoProcessingJobAdmin(admin.ModelAdmin):
+    list_display = (
+        "job_id",
+        "original_filename",
+        "status",
+        "progress_percent",
+        "max_faces",
+        "total_face_detections",
+        "model_used",
+        "is_saved",
+        "created_at",
+    )
+    list_filter = ("status", "video_format", "model_used", "is_saved", "created_at")
+    search_fields = ("job_id", "original_filename", "visitor__visitor_id__exact")
+    readonly_fields = ("job_id", "created_at", "started_at", "completed_at")
+
+
+@admin.register(DetectionResult)
+class DetectionResultAdmin(admin.ModelAdmin):
+    list_display = (
+        "session",
+        "frame_index",
+        "track_id",
+        "confidence",
+        "eye_count",
+        "smile_count",
+        "created_at",
+    )
+    list_filter = ("created_at",)
+    search_fields = ("session__session_id",)
+
+
 @admin.register(SavedScreenshot)
 class SavedScreenshotAdmin(admin.ModelAdmin):
-    list_display = ("id", "user", "visitor", "session", "created_at")
-    list_filter = ("created_at",)
+    list_display = (
+        "id",
+        "source_mode",
+        "faces_detected",
+        "user",
+        "visitor",
+        "session",
+        "created_at",
+    )
+    list_filter = ("source_mode", "created_at")
     date_hierarchy = "created_at"
     search_fields = (
+        "title",
         "user__username",
         "visitor__visitor_id__exact",
         "session__session_id",
@@ -93,15 +158,18 @@ class SavedScreenshotAdmin(admin.ModelAdmin):
 class SavedRecordingAdmin(admin.ModelAdmin):
     list_display = (
         "id",
+        "source_mode",
+        "faces_detected",
         "user",
         "visitor",
         "session",
         "duration_seconds",
         "created_at",
     )
-    list_filter = ("created_at",)
+    list_filter = ("source_mode", "created_at")
     date_hierarchy = "created_at"
     search_fields = (
+        "title",
         "user__username",
         "visitor__visitor_id__exact",
         "session__session_id",
