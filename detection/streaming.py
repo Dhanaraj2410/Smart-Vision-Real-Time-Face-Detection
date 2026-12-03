@@ -37,6 +37,7 @@ class SessionMetrics:
         self.eye_count = 0
         self.smile_count = 0
         self.average_fps = 0.0
+        self.last_processing_ms = 0.0
 
     def update(self, stats):
         with self._lock:
@@ -48,6 +49,7 @@ class SessionMetrics:
             self.total_face_detections += self.face_count
             self.eye_detection_frames += int(self.eye_count > 0)
             self.smile_detection_frames += int(self.smile_count > 0)
+            self.last_processing_ms = float(stats.get("processing_time_ms", 0.0))
             elapsed = max(time.perf_counter() - self.started_at, 1e-6)
             self.average_fps = self.total_frames / elapsed
 
@@ -63,6 +65,7 @@ class SessionMetrics:
                 "face_count": self.face_count,
                 "eye_count": self.eye_count,
                 "smile_count": self.smile_count,
+                "processing_time_ms": self.last_processing_ms,
             }
 
 
@@ -73,9 +76,16 @@ class StreamOptions:
         self.smiles_enabled = True
         self.privacy_enabled = False
         self.paused = False
+        self.landmarks_enabled = False
+        self.show_confidence = True
+        self.model_name = settings.DEFAULT_DETECTOR_MODEL
+        self.confidence_threshold = 0.60
+        self.min_face_size = 40
+        self.box_color = "sky"
+        self.blur_mode = "pixelate"
         self.data_channel = None
 
-    def update(self, payload):
+    def update(self, payload, processor=None):
         if not isinstance(payload, dict) or payload.get("type") != "settings":
             return False
         for key in (
@@ -84,10 +94,43 @@ class StreamOptions:
             "smiles_enabled",
             "privacy_enabled",
             "paused",
+            "landmarks_enabled",
+            "show_confidence",
         ):
             value = payload.get(key)
             if isinstance(value, bool):
                 setattr(self, key, value)
+
+        model_name = payload.get("model_name")
+        if isinstance(model_name, str) and model_name.lower() in {"yunet", "haar"}:
+            self.model_name = model_name.lower()
+
+        confidence = payload.get("confidence_threshold")
+        if isinstance(confidence, (int, float)) and not isinstance(confidence, bool):
+            self.confidence_threshold = max(0.1, min(0.99, float(confidence)))
+
+        min_face = payload.get("min_face_size")
+        if isinstance(min_face, (int, float)) and not isinstance(min_face, bool):
+            self.min_face_size = max(16, min(300, int(min_face)))
+
+        box_color = payload.get("box_color")
+        if isinstance(box_color, str) and len(box_color) <= 24:
+            self.box_color = box_color
+
+        blur_mode = payload.get("blur_mode")
+        if blur_mode in {"pixelate", "gaussian"}:
+            self.blur_mode = blur_mode
+
+        if processor is not None:
+            processor.configure(
+                model_name=self.model_name,
+                confidence_threshold=self.confidence_threshold,
+                min_face_size=self.min_face_size,
+                box_color=self.box_color,
+                blur_mode=self.blur_mode,
+                landmarks_enabled=self.landmarks_enabled,
+                show_confidence=self.show_confidence,
+            )
         return True
 
 
@@ -169,6 +212,8 @@ class ProcessedVideoTrack(MediaStreamTrack):
             or now - self.last_stats_sent < 0.5
         ):
             return
+        processor = getattr(self.session, "processor", None)
+        model_used = getattr(processor, "active_model", "yunet") if processor else "yunet"
         channel.send(
             json.dumps(
                 {
@@ -179,6 +224,8 @@ class ProcessedVideoTrack(MediaStreamTrack):
                     "peak_faces": stats["max_faces"],
                     "frames_processed": stats["total_frames"],
                     "fps": round(stats["average_fps"], 1),
+                    "processing_time_ms": round(stats.get("processing_time_ms", 0.0), 1),
+                    "model_used": model_used,
                 }
             )
         )
@@ -255,7 +302,12 @@ class WebRTCSession:
                 await sync_to_async(
                     finalize_session,
                     thread_sensitive=False,
-                )(self.database_id, stats, final_status)
+                )(
+                    self.database_id,
+                    stats,
+                    final_status,
+                    getattr(self.processor, "active_model", "yunet"),
+                )
             except DatabaseError:
                 logger.exception(
                     "Could not finalize database metrics for session %s",
@@ -293,22 +345,25 @@ def activate_session(reservation, session):
     active_sessions[session.session_uuid] = session
 
 
-def finalize_session(database_id, stats, status):
+def finalize_session(database_id, stats, status, model_name=None):
     close_old_connections()
     try:
+        updates = {
+            "ended_at": timezone.now(),
+            "total_frames": stats["total_frames"],
+            "max_faces": stats["max_faces"],
+            "total_face_detections": stats["total_face_detections"],
+            "eye_detection_frames": stats["eye_detection_frames"],
+            "smile_detection_frames": stats["smile_detection_frames"],
+            "average_fps": stats["average_fps"],
+            "status": status,
+        }
+        if model_name:
+            updates["model_name"] = model_name
         DetectionSession.objects.filter(
             pk=database_id,
             status=DetectionSession.Status.ACTIVE,
-        ).update(
-            ended_at=timezone.now(),
-            total_frames=stats["total_frames"],
-            max_faces=stats["max_faces"],
-            total_face_detections=stats["total_face_detections"],
-            eye_detection_frames=stats["eye_detection_frames"],
-            smile_detection_frames=stats["smile_detection_frames"],
-            average_fps=stats["average_fps"],
-            status=status,
-        )
+        ).update(**updates)
     finally:
         close_old_connections()
 

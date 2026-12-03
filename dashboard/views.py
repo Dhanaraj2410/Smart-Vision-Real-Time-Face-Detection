@@ -6,8 +6,11 @@ from .forms import SessionComparisonForm
 from detection.forms import SessionHistoryFilterForm
 from detection.models import (
     DetectionRecord,
+    DetectionSession,
+    ImageProcessingRecord,
     SavedRecording,
     SavedScreenshot,
+    VideoProcessingJob,
 )
 from detection.querysets import filtered_history_queryset
 
@@ -26,9 +29,13 @@ def home(request):
                 "filter_form": filter_form,
                 "sessions": (),
                 "chart_data": [],
+                "mode_chart_data": [],
                 "session_count": 0,
+                "image_count": 0,
+                "video_count": 0,
                 "total_faces": 0,
                 "average_fps": 0,
+                "avg_processing_ms": 0,
                 "screenshot_count": 0,
                 "recording_count": 0,
             },
@@ -77,15 +84,29 @@ def home(request):
         total_faces=Sum("total_face_detections"),
         max_faces=Max("max_faces"),
         average_fps=Avg("average_fps"),
+        avg_processing_ms=Avg("processing_duration_ms"),
         eye_frames=Sum("eye_detection_frames"),
         smile_frames=Sum("smile_detection_frames"),
     )
+
+    image_qs = ImageProcessingRecord.objects.filter(visitor_id=request.visitor_id)
+    video_qs = VideoProcessingJob.objects.filter(
+        visitor_id=request.visitor_id,
+        status=VideoProcessingJob.Status.COMPLETED,
+    )
+    start_date = filter_form.cleaned_data["start_date"]
+    end_date = filter_form.cleaned_data["end_date"]
+    if start_date:
+        image_qs = image_qs.filter(created_at__date__gte=start_date)
+        video_qs = video_qs.filter(created_at__date__gte=start_date)
+    if end_date:
+        image_qs = image_qs.filter(created_at__date__lte=end_date)
+        video_qs = video_qs.filter(created_at__date__lte=end_date)
+
     samples = DetectionRecord.objects.filter(
         session__visitor_id=request.visitor_id,
         session__user__isnull=True,
     )
-    start_date = filter_form.cleaned_data["start_date"]
-    end_date = filter_form.cleaned_data["end_date"]
     if start_date:
         samples = samples.filter(timestamp__date__gte=start_date)
     if end_date:
@@ -106,6 +127,17 @@ def home(request):
         )
         .order_by("day")
     ]
+
+    mode_counts = {
+        row["mode"]: row["count"]
+        for row in sessions.values("mode").annotate(count=Count("pk"))
+    }
+    mode_chart_data = [
+        {"label": "Live Camera", "count": mode_counts.get(DetectionSession.Mode.LIVE, 0)},
+        {"label": "Image Upload", "count": mode_counts.get(DetectionSession.Mode.IMAGE, 0)},
+        {"label": "Video Upload", "count": mode_counts.get(DetectionSession.Mode.VIDEO, 0)},
+    ]
+
     screenshots = SavedScreenshot.objects.filter(
         visitor_id=request.visitor_id,
         user__isnull=True,
@@ -119,16 +151,20 @@ def home(request):
         "dashboard/home.html",
         {
             "filter_form": filter_form,
-            "sessions": sessions[:8],
+            "sessions": sessions[:10],
             "session_count": totals["session_count"],
+            "image_count": image_qs.count(),
+            "video_count": video_qs.count(),
             "total_faces": totals["total_faces"] or 0,
             "max_faces": totals["max_faces"] or 0,
             "average_fps": totals["average_fps"] or 0,
+            "avg_processing_ms": totals["avg_processing_ms"] or 0,
             "eye_frames": totals["eye_frames"] or 0,
             "smile_frames": totals["smile_frames"] or 0,
             "screenshot_count": screenshots.count(),
             "recording_count": recordings.count(),
             "chart_data": chart_data,
+            "mode_chart_data": mode_chart_data,
             "recent_screenshots": screenshots[:4],
             "recent_recordings": recordings[:4],
             "comparison_form": comparison_form,

@@ -1,41 +1,58 @@
 import asyncio
+import base64
 import csv
+from io import BytesIO
 import json
 import logging
 import mimetypes
 from pathlib import Path
+import uuid
 
 import cv2
+import numpy as np
+from PIL import Image, ImageOps
 from aiortc import RTCPeerConnection, RTCSessionDescription
 from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.contrib import messages
 from django.core.exceptions import ImproperlyConfigured, ValidationError
+from django.core.files.base import File
 from django.core.paginator import Paginator
 from django.db import DatabaseError
-from django.db.models import Avg, Count, Sum
+from django.db.models import Avg, Count, Q, Sum
 from django.http import (
     FileResponse,
+    Http404,
     HttpResponse,
     HttpResponseBadRequest,
     HttpResponseNotAllowed,
     JsonResponse,
 )
 from django.shortcuts import get_object_or_404, redirect, render
+from django.utils import timezone
 from django.views.decorators.csrf import csrf_protect
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_GET, require_POST
+
+from smart_vision import config as cv_config
+from smart_vision.detector import assess_image_quality, extract_face_crops
 
 from .forms import (
+    GalleryFilterForm,
+    ImageDetectionForm,
     RecordingUploadForm,
     ScreenshotUploadForm,
     SessionHistoryFilterForm,
+    VideoUploadForm,
     VisitorRetentionForm,
 )
 from .ice import new_ice_configuration
 from .models import (
+    DetectionResult,
     DetectionSession,
+    ImageProcessingRecord,
     SavedRecording,
     SavedScreenshot,
+    VideoProcessingJob,
     VisitorIdentity,
 )
 from .processing import VisionFrameProcessor
@@ -48,6 +65,8 @@ from .streaming import (
     release_session_reservation,
     reserve_session_slot,
 )
+from .validators import probe_video_metadata
+from .video_jobs import dispatch_video_job
 
 logger = logging.getLogger(__name__)
 MAX_SIGNALING_BYTES = 1024 * 1024
@@ -55,6 +74,50 @@ SESSION_HISTORY_PAGE_SIZE = 25
 GALLERY_PAGE_SIZE = 12
 SESSION_SAMPLE_PAGE_SIZE = 50
 ICE_GATHERING_TIMEOUT = 20
+MAX_CONCURRENT_VIDEO_JOBS_PER_VISITOR = 2
+
+
+def _workspace_context():
+    return {
+        "box_color_presets": [
+            {"key": key, "label": label}
+            for key, (label, _) in cv_config.BOX_COLOR_PRESETS.items()
+        ],
+        "yunet_info": cv_config.YUNET_MODEL_INFO,
+        "max_image_bytes": settings.MAX_IMAGE_UPLOAD_SIZE,
+        "max_video_bytes": settings.MAX_VIDEO_UPLOAD_SIZE,
+        "max_video_duration": settings.MAX_VIDEO_DURATION_SECONDS,
+    }
+
+
+def _safe_media_path(rel_path):
+    if not rel_path:
+        return None
+    media_root = Path(settings.MEDIA_ROOT).resolve()
+    target = (media_root / rel_path).resolve()
+    if media_root not in target.parents:
+        return None
+    return target
+
+
+def _remove_temp_file(rel_path):
+    target = _safe_media_path(rel_path)
+    if target is not None and target.is_file():
+        target.unlink(missing_ok=True)
+
+
+def _decode_uploaded_image_bgr(upload):
+    upload.seek(0)
+    with Image.open(upload) as pil_img:
+        pil_img = ImageOps.exif_transpose(pil_img)
+        if pil_img.mode not in {"RGB", "RGBA"}:
+            pil_img = pil_img.convert("RGB")
+        rgb_array = np.array(pil_img)
+        if rgb_array.ndim == 2:
+            return cv2.cvtColor(rgb_array, cv2.COLOR_GRAY2BGR)
+        if rgb_array.shape[2] == 4:
+            rgb_array = cv2.cvtColor(rgb_array, cv2.COLOR_RGBA2RGB)
+        return cv2.cvtColor(rgb_array, cv2.COLOR_RGB2BGR)
 
 
 async def wait_for_ice_gathering(peer, timeout=ICE_GATHERING_TIMEOUT):
@@ -84,15 +147,751 @@ def live(request):
             "Live detection is not configured on this server. "
             "Please try again later."
         )
-    return render(
-        request,
-        "detection/live.html",
-        {
-            "browser_ice_servers": browser_ice_servers,
-            "max_recording_bytes": settings.MAX_UPLOAD_SIZE,
-            "ice_error": ice_error,
-        },
+    context = {
+        "browser_ice_servers": browser_ice_servers,
+        "max_recording_bytes": settings.MAX_UPLOAD_SIZE,
+        "ice_error": ice_error,
+        **_workspace_context(),
+    }
+    return render(request, "detection/live.html", context)
+
+
+def image_workspace(request):
+    return render(request, "detection/image.html", _workspace_context())
+
+
+def video_workspace(request):
+    return render(request, "detection/video.html", _workspace_context())
+
+
+@require_POST
+def detect_image_api(request):
+    form = ImageDetectionForm(request.POST, request.FILES)
+    if not form.is_valid():
+        return JsonResponse({"errors": form.errors.get_json_data()}, status=400)
+
+    upload = form.cleaned_data["image"]
+    metadata = getattr(form, "image_metadata", {})
+    model_name = form.cleaned_data.get("model_name") or settings.DEFAULT_DETECTOR_MODEL
+    confidence = form.cleaned_data.get("confidence_threshold")
+    confidence = 0.6 if confidence is None else float(confidence)
+    min_face_size = form.cleaned_data.get("min_face_size") or 40
+    box_color = form.cleaned_data.get("box_color") or "sky"
+    blur_mode = form.cleaned_data.get("blur_mode") or "pixelate"
+    eyes_enabled = bool(form.cleaned_data.get("eyes_enabled"))
+    smiles_enabled = bool(form.cleaned_data.get("smiles_enabled"))
+    landmarks_enabled = bool(form.cleaned_data.get("landmarks_enabled"))
+    privacy_enabled = bool(form.cleaned_data.get("privacy_enabled"))
+    show_confidence = (
+        True
+        if "show_confidence" not in request.POST
+        else bool(form.cleaned_data.get("show_confidence"))
     )
+    include_crops = bool(form.cleaned_data.get("include_crops"))
+
+    try:
+        bgr_image = _decode_uploaded_image_bgr(upload)
+    except (OSError, ValueError, cv2.error):
+        return JsonResponse(
+            {"error": "Could not decode the uploaded image."},
+            status=400,
+        )
+
+    quality = assess_image_quality(bgr_image)
+    processor = VisionFrameProcessor(
+        model_name=model_name,
+        confidence_threshold=confidence,
+        min_face_size=min_face_size,
+        box_color=box_color,
+        blur_mode=blur_mode,
+        landmarks_enabled=landmarks_enabled,
+        show_confidence=show_confidence,
+    )
+    rendered, stats = processor.process_highres(
+        bgr_image,
+        faces_enabled=True,
+        eyes_enabled=eyes_enabled,
+        smiles_enabled=smiles_enabled,
+        privacy_enabled=privacy_enabled,
+        max_detect_dim=1280,
+        draw_hud=False,
+        reset_tracker=True,
+    )
+
+    img_format = (metadata.get("format") or "JPEG").upper()
+    ext_map = {"JPEG": ".jpg", "PNG": ".png", "WEBP": ".webp"}
+    out_ext = ext_map.get(img_format, ".jpg")
+    record_uuid = uuid.uuid4()
+    rel_path = f"temp_images/{request.visitor_id}/{record_uuid}{out_ext}"
+    abs_path = _safe_media_path(rel_path)
+    abs_path.parent.mkdir(parents=True, exist_ok=True)
+
+    encode_params = []
+    if out_ext == ".jpg":
+        encode_params = [cv2.IMWRITE_JPEG_QUALITY, 92]
+    elif out_ext == ".webp":
+        encode_params = [cv2.IMWRITE_WEBP_QUALITY, 90]
+
+    ok, encoded = cv2.imencode(out_ext, rendered, encode_params)
+    if not ok:
+        return JsonResponse(
+            {"error": "Could not encode the annotated output image."},
+            status=500,
+        )
+    abs_path.write_bytes(encoded.tobytes())
+
+    crops_payload = []
+    if include_crops and not privacy_enabled and stats["detections"]:
+        raw_results = [{"box": tuple(d["box"])} for d in stats["detections"]]
+        for crop_item in extract_face_crops(bgr_image, raw_results):
+            ok_crop, crop_buf = cv2.imencode(
+                ".jpg", crop_item["image"], [cv2.IMWRITE_JPEG_QUALITY, 90]
+            )
+            if ok_crop:
+                det = stats["detections"][crop_item["index"]]
+                crops_payload.append(
+                    {
+                        "track_id": det["track_id"],
+                        "confidence": det["confidence"],
+                        "data_url": (
+                            "data:image/jpeg;base64,"
+                            + base64.b64encode(crop_buf.tobytes()).decode("ascii")
+                        ),
+                    }
+                )
+
+    visitor, _ = VisitorIdentity.objects.get_or_create(visitor_id=request.visitor_id)
+    now = timezone.now()
+    img_h, img_w = bgr_image.shape[:2]
+    settings_snapshot = {
+        "model_name": processor.active_model,
+        "confidence_threshold": confidence,
+        "min_face_size": min_face_size,
+        "box_color": box_color,
+        "blur_mode": blur_mode,
+        "eyes_enabled": eyes_enabled,
+        "smiles_enabled": smiles_enabled,
+        "landmarks_enabled": landmarks_enabled,
+        "privacy_enabled": privacy_enabled,
+        "show_confidence": show_confidence,
+    }
+    session = DetectionSession.objects.create(
+        visitor=visitor,
+        mode=DetectionSession.Mode.IMAGE,
+        model_name=processor.active_model,
+        ended_at=now,
+        total_frames=1,
+        max_faces=stats["face_count"],
+        total_face_detections=stats["face_count"],
+        eye_detection_frames=int(stats["eye_count"] > 0),
+        smile_detection_frames=int(stats["smile_count"] > 0),
+        average_fps=round(stats["fps"], 2),
+        processing_duration_ms=stats["processing_time_ms"],
+        settings_snapshot=settings_snapshot,
+        status=DetectionSession.Status.COMPLETED,
+    )
+    record = ImageProcessingRecord.objects.create(
+        record_id=record_uuid,
+        visitor=visitor,
+        session=session,
+        original_filename=Path(upload.name).name[:255],
+        image_format=img_format,
+        width=int(img_w),
+        height=int(img_h),
+        file_size_bytes=int(upload.size),
+        model_used=processor.active_model,
+        confidence_threshold=confidence,
+        min_face_size=min_face_size,
+        faces_detected=stats["face_count"],
+        eye_detections=stats["eye_count"],
+        smile_detections=stats["smile_count"],
+        processing_time_ms=stats["processing_time_ms"],
+        quality_metrics=quality,
+        detections_json=stats["detections"],
+        settings_json=settings_snapshot,
+        temp_annotated_path=rel_path,
+    )
+    if stats["detections"]:
+        DetectionResult.objects.bulk_create(
+            [
+                DetectionResult(
+                    session=session,
+                    image_record=record,
+                    frame_index=0,
+                    track_id=det["track_id"],
+                    bbox_x=det["box"][0],
+                    bbox_y=det["box"][1],
+                    bbox_w=det["box"][2],
+                    bbox_h=det["box"][3],
+                    confidence=det.get("confidence"),
+                    eye_count=det["eye_count"],
+                    smile_count=det["smile_count"],
+                    landmarks_json=det.get("landmarks", []),
+                )
+                for det in stats["detections"]
+            ]
+        )
+
+    return JsonResponse(
+        {
+            "record_id": str(record.record_id),
+            "session_id": str(session.session_id),
+            "image_url": f"/detect/api/images/{record.record_id}/result/",
+            "download_url": f"/detect/api/images/{record.record_id}/download/",
+            "csv_url": f"/detect/api/images/{record.record_id}/export.csv",
+            "save_url": f"/detect/api/images/{record.record_id}/save/",
+            "clear_url": f"/detect/api/images/{record.record_id}/clear/",
+            "metadata": {
+                "filename": record.original_filename,
+                "format": record.image_format,
+                "width": record.width,
+                "height": record.height,
+                "file_size_bytes": record.file_size_bytes,
+            },
+            "stats": {
+                "face_count": record.faces_detected,
+                "eye_count": record.eye_detections,
+                "smile_count": record.smile_detections,
+                "processing_time_ms": record.processing_time_ms,
+                "model_used": record.model_used,
+                "supports_confidence": processor.detector.supports_confidence,
+            },
+            "quality": quality,
+            "detections": stats["detections"],
+            "crops": crops_payload,
+        },
+        status=201,
+    )
+
+
+@require_GET
+def image_result_file(request, record_id):
+    record = get_object_or_404(
+        ImageProcessingRecord,
+        record_id=record_id,
+        visitor_id=request.visitor_id,
+    )
+    abs_path = _safe_media_path(record.temp_annotated_path)
+    if abs_path is None or not abs_path.is_file():
+        raise Http404("Annotated image is no longer available.")
+    content_type = mimetypes.guess_type(abs_path.name)[0] or "image/jpeg"
+    return private_media_response(abs_path.open("rb"), content_type=content_type)
+
+
+@require_GET
+def image_download_file(request, record_id):
+    record = get_object_or_404(
+        ImageProcessingRecord,
+        record_id=record_id,
+        visitor_id=request.visitor_id,
+    )
+    abs_path = _safe_media_path(record.temp_annotated_path)
+    if abs_path is None or not abs_path.is_file():
+        raise Http404("Annotated image is no longer available.")
+    content_type = mimetypes.guess_type(abs_path.name)[0] or "image/jpeg"
+    response = private_media_response(abs_path.open("rb"), content_type=content_type)
+    stem = Path(record.original_filename).stem or "smart-vision"
+    response["Content-Disposition"] = (
+        f'attachment; filename="{stem}-detected{abs_path.suffix}"'
+    )
+    return response
+
+
+@require_GET
+def export_image_csv(request, record_id):
+    record = get_object_or_404(
+        ImageProcessingRecord,
+        record_id=record_id,
+        visitor_id=request.visitor_id,
+    )
+    response = HttpResponse("\ufeff", content_type="text/csv; charset=utf-8")
+    response["Content-Disposition"] = (
+        f'attachment; filename="smart-vision-image-{record.record_id}.csv"'
+    )
+    writer = csv.writer(response)
+    writer.writerow(["Metric", "Value"])
+    writer.writerow(["Record ID", record.record_id])
+    writer.writerow(["Filename", record.original_filename])
+    writer.writerow(["Resolution", f"{record.width}x{record.height}"])
+    writer.writerow(["Format", record.image_format])
+    writer.writerow(["Model", record.model_used])
+    writer.writerow(["Faces detected", record.faces_detected])
+    writer.writerow(["Eye detections", record.eye_detections])
+    writer.writerow(["Smile-pattern detections", record.smile_detections])
+    writer.writerow(["Processing time (ms)", f"{record.processing_time_ms:.2f}"])
+    writer.writerow([])
+    writer.writerow(["Face ID", "X", "Y", "Width", "Height", "Confidence", "Eyes", "Smiles"])
+    for det in record.detections_json:
+        bx, by, bw, bh = det.get("box", [0, 0, 0, 0])
+        conf = det.get("confidence")
+        writer.writerow(
+            [
+                det.get("track_id", ""),
+                bx,
+                by,
+                bw,
+                bh,
+                f"{conf:.4f}" if conf is not None else "N/A",
+                det.get("eye_count", 0),
+                det.get("smile_count", 0),
+            ]
+        )
+    return response
+
+
+@require_POST
+def save_image_to_gallery(request, record_id):
+    record = get_object_or_404(
+        ImageProcessingRecord.objects.select_related("visitor", "session"),
+        record_id=record_id,
+        visitor_id=request.visitor_id,
+    )
+    abs_path = _safe_media_path(record.temp_annotated_path)
+    if abs_path is None or not abs_path.is_file():
+        return JsonResponse(
+            {"error": "Annotated image expired. Please run detection again."},
+            status=404,
+        )
+    if record.is_saved:
+        existing = record.session.screenshots.first()
+        if existing:
+            return JsonResponse(
+                {
+                    "id": existing.pk,
+                    "url": f"/detect/screenshots/{existing.pk}/",
+                    "already_saved": True,
+                }
+            )
+
+    with abs_path.open("rb") as fh:
+        screenshot = SavedScreenshot(
+            visitor=record.visitor,
+            session=record.session,
+            source_mode=SavedScreenshot.SourceMode.IMAGE,
+            title=record.original_filename[:160],
+            faces_detected=record.faces_detected,
+        )
+        screenshot.image.save(
+            f"image-{record.record_id}{abs_path.suffix}",
+            File(fh),
+            save=False,
+        )
+        screenshot.full_clean()
+        screenshot.save()
+
+    record.is_saved = True
+    record.save(update_fields=["is_saved"])
+    return JsonResponse(
+        {
+            "id": screenshot.pk,
+            "url": f"/detect/screenshots/{screenshot.pk}/",
+        },
+        status=201,
+    )
+
+
+@require_POST
+def clear_image_temp(request, record_id):
+    record = get_object_or_404(
+        ImageProcessingRecord,
+        record_id=record_id,
+        visitor_id=request.visitor_id,
+    )
+    _remove_temp_file(record.temp_annotated_path)
+    record.temp_annotated_path = ""
+    record.save(update_fields=["temp_annotated_path"])
+    return JsonResponse({"status": "cleared"})
+
+
+@require_POST
+def create_video_job(request):
+    form = VideoUploadForm(request.POST, request.FILES)
+    if not form.is_valid():
+        return JsonResponse({"errors": form.errors.get_json_data()}, status=400)
+
+    active_count = VideoProcessingJob.objects.filter(
+        visitor_id=request.visitor_id,
+        status__in=[
+            VideoProcessingJob.Status.QUEUED,
+            VideoProcessingJob.Status.PROCESSING,
+            VideoProcessingJob.Status.PAUSED,
+        ],
+    ).count()
+    if active_count >= MAX_CONCURRENT_VIDEO_JOBS_PER_VISITOR:
+        return JsonResponse(
+            {
+                "error": (
+                    "You already have active video processing jobs running. "
+                    "Please wait or cancel one before starting another."
+                )
+            },
+            status=429,
+        )
+
+    upload = form.cleaned_data["video"]
+    video_format = getattr(form, "video_format", "mp4")
+    job_uuid = uuid.uuid4()
+    input_rel = f"temp_uploads/{request.visitor_id}/{job_uuid}.{video_format}"
+    input_abs = _safe_media_path(input_rel)
+    input_abs.parent.mkdir(parents=True, exist_ok=True)
+
+    with input_abs.open("wb") as dest:
+        for chunk in upload.chunks():
+            dest.write(chunk)
+
+    try:
+        meta = probe_video_metadata(input_abs)
+    except ValidationError as exc:
+        input_abs.unlink(missing_ok=True)
+        return JsonResponse({"error": " ".join(exc.messages)}, status=400)
+
+    model_name = form.cleaned_data.get("model_name") or settings.DEFAULT_DETECTOR_MODEL
+    confidence = form.cleaned_data.get("confidence_threshold")
+    confidence = 0.6 if confidence is None else float(confidence)
+    min_face_size = form.cleaned_data.get("min_face_size") or 40
+    frame_skip = form.cleaned_data.get("frame_skip") or 1
+    box_color = form.cleaned_data.get("box_color") or "sky"
+    blur_mode = form.cleaned_data.get("blur_mode") or "pixelate"
+    eyes_enabled = bool(form.cleaned_data.get("eyes_enabled"))
+    smiles_enabled = bool(form.cleaned_data.get("smiles_enabled"))
+    landmarks_enabled = bool(form.cleaned_data.get("landmarks_enabled"))
+    privacy_enabled = bool(form.cleaned_data.get("privacy_enabled"))
+    show_confidence = (
+        True
+        if "show_confidence" not in request.POST
+        else bool(form.cleaned_data.get("show_confidence"))
+    )
+
+    settings_snapshot = {
+        "model_name": model_name,
+        "confidence_threshold": confidence,
+        "min_face_size": min_face_size,
+        "frame_skip": frame_skip,
+        "box_color": box_color,
+        "blur_mode": blur_mode,
+        "eyes_enabled": eyes_enabled,
+        "smiles_enabled": smiles_enabled,
+        "landmarks_enabled": landmarks_enabled,
+        "privacy_enabled": privacy_enabled,
+        "show_confidence": show_confidence,
+    }
+
+    visitor, _ = VisitorIdentity.objects.get_or_create(visitor_id=request.visitor_id)
+    session = DetectionSession.objects.create(
+        visitor=visitor,
+        mode=DetectionSession.Mode.VIDEO,
+        model_name=model_name,
+        settings_snapshot=settings_snapshot,
+        status=DetectionSession.Status.ACTIVE,
+    )
+    job = VideoProcessingJob.objects.create(
+        job_id=job_uuid,
+        visitor=visitor,
+        session=session,
+        original_filename=Path(upload.name).name[:255],
+        video_format=video_format,
+        file_size_bytes=int(upload.size),
+        input_path=input_rel,
+        status=VideoProcessingJob.Status.QUEUED,
+        total_frames=meta["total_frames"],
+        duration_seconds=meta["duration_seconds"],
+        width=meta["width"],
+        height=meta["height"],
+        source_fps=meta["fps"],
+        frame_skip=frame_skip,
+        model_used=model_name,
+        confidence_threshold=confidence,
+        min_face_size=min_face_size,
+        settings_json=settings_snapshot,
+    )
+
+    backend = dispatch_video_job(job)
+    return JsonResponse(
+        {
+            "job_id": str(job.job_id),
+            "session_id": str(session.session_id),
+            "backend": backend,
+            "status_url": f"/detect/api/videos/jobs/{job.job_id}/status/",
+            "metadata": meta,
+        },
+        status=201,
+    )
+
+
+def _serialize_video_job(job):
+    has_output = bool(job.output_path) and (
+        _safe_media_path(job.output_path) is not None
+        and _safe_media_path(job.output_path).is_file()
+    )
+    return {
+        "job_id": str(job.job_id),
+        "session_id": str(job.session.session_id),
+        "filename": job.original_filename,
+        "status": job.status,
+        "status_label": job.get_status_display(),
+        "progress_percent": round(job.progress_percent, 1),
+        "current_frame": job.current_frame,
+        "total_frames": job.total_frames,
+        "duration_seconds": round(job.duration_seconds, 2),
+        "width": job.width,
+        "height": job.height,
+        "source_fps": round(job.source_fps, 2),
+        "processed_fps": round(job.processed_fps, 2),
+        "max_faces": job.max_faces,
+        "total_face_detections": job.total_face_detections,
+        "eye_detection_frames": job.eye_detection_frames,
+        "smile_detection_frames": job.smile_detection_frames,
+        "processing_time_seconds": round(job.processing_time_seconds, 2),
+        "model_used": job.model_used,
+        "is_saved": job.is_saved,
+        "error_message": job.error_message,
+        "preview_url": (
+            f"/detect/api/videos/jobs/{job.job_id}/result/"
+            if job.status == VideoProcessingJob.Status.COMPLETED and has_output
+            else None
+        ),
+        "download_url": (
+            f"/detect/api/videos/jobs/{job.job_id}/download/"
+            if job.status == VideoProcessingJob.Status.COMPLETED and has_output
+            else None
+        ),
+        "save_url": (
+            f"/detect/api/videos/jobs/{job.job_id}/save/"
+            if job.status == VideoProcessingJob.Status.COMPLETED and has_output
+            else None
+        ),
+        "csv_url": (
+            f"/detect/api/videos/jobs/{job.job_id}/export.csv"
+            if job.status == VideoProcessingJob.Status.COMPLETED
+            else None
+        ),
+    }
+
+
+@require_GET
+def video_job_status(request, job_id):
+    job = get_object_or_404(
+        VideoProcessingJob.objects.select_related("session"),
+        job_id=job_id,
+        visitor_id=request.visitor_id,
+    )
+    return JsonResponse(_serialize_video_job(job))
+
+
+@require_POST
+def pause_video_job(request, job_id):
+    job = get_object_or_404(
+        VideoProcessingJob.objects.select_related("session"),
+        job_id=job_id,
+        visitor_id=request.visitor_id,
+    )
+    if job.status not in {
+        VideoProcessingJob.Status.QUEUED,
+        VideoProcessingJob.Status.PROCESSING,
+    }:
+        return JsonResponse(
+            {"error": "Only active video jobs can be paused."},
+            status=400,
+        )
+    job.status = VideoProcessingJob.Status.PAUSED
+    job.save(update_fields=["status"])
+    return JsonResponse(_serialize_video_job(job))
+
+
+@require_POST
+def resume_video_job(request, job_id):
+    job = get_object_or_404(
+        VideoProcessingJob.objects.select_related("session"),
+        job_id=job_id,
+        visitor_id=request.visitor_id,
+    )
+    if job.status != VideoProcessingJob.Status.PAUSED:
+        return JsonResponse(
+            {"error": "Only paused video jobs can be resumed."},
+            status=400,
+        )
+    job.status = VideoProcessingJob.Status.PROCESSING
+    job.save(update_fields=["status"])
+    return JsonResponse(_serialize_video_job(job))
+
+
+@require_POST
+def cancel_video_job(request, job_id):
+    job = get_object_or_404(
+        VideoProcessingJob.objects.select_related("session"),
+        job_id=job_id,
+        visitor_id=request.visitor_id,
+    )
+    if job.is_terminal:
+        return JsonResponse(_serialize_video_job(job))
+
+    was_queued = job.status == VideoProcessingJob.Status.QUEUED
+    job.status = VideoProcessingJob.Status.CANCELLED
+    job.completed_at = timezone.now()
+    job.save(update_fields=["status", "completed_at"])
+
+    if was_queued:
+        _remove_temp_file(job.input_path)
+        _remove_temp_file(job.output_path)
+        job.input_path = ""
+        job.output_path = ""
+        job.save(update_fields=["input_path", "output_path"])
+        DetectionSession.objects.filter(pk=job.session_id).update(
+            status=DetectionSession.Status.FAILED,
+            ended_at=timezone.now(),
+        )
+
+    return JsonResponse(_serialize_video_job(job))
+
+
+@require_GET
+def video_job_result(request, job_id):
+    job = get_object_or_404(
+        VideoProcessingJob,
+        job_id=job_id,
+        visitor_id=request.visitor_id,
+    )
+    abs_path = _safe_media_path(job.output_path)
+    if abs_path is None or not abs_path.is_file():
+        raise Http404("Processed video is no longer available.")
+    response = private_media_response(abs_path.open("rb"), content_type="video/mp4")
+    response["Content-Disposition"] = f'inline; filename="{abs_path.name}"'
+    return response
+
+
+@require_GET
+def video_job_download(request, job_id):
+    job = get_object_or_404(
+        VideoProcessingJob,
+        job_id=job_id,
+        visitor_id=request.visitor_id,
+    )
+    abs_path = _safe_media_path(job.output_path)
+    if abs_path is None or not abs_path.is_file():
+        raise Http404("Processed video is no longer available.")
+    stem = Path(job.original_filename).stem or "smart-vision"
+    response = private_media_response(abs_path.open("rb"), content_type="video/mp4")
+    response["Content-Disposition"] = (
+        f'attachment; filename="{stem}-detected.mp4"'
+    )
+    return response
+
+
+@require_GET
+def export_video_job_csv(request, job_id):
+    job = get_object_or_404(
+        VideoProcessingJob,
+        job_id=job_id,
+        visitor_id=request.visitor_id,
+    )
+    response = HttpResponse("\ufeff", content_type="text/csv; charset=utf-8")
+    response["Content-Disposition"] = (
+        f'attachment; filename="smart-vision-video-{job.job_id}.csv"'
+    )
+    writer = csv.writer(response)
+    writer.writerow(["Metric", "Value"])
+    writer.writerow(["Job ID", job.job_id])
+    writer.writerow(["Filename", job.original_filename])
+    writer.writerow(["Status", job.get_status_display()])
+    writer.writerow(["Resolution", f"{job.width}x{job.height}"])
+    writer.writerow(["Source FPS", f"{job.source_fps:.2f}"])
+    writer.writerow(["Processed FPS", f"{job.processed_fps:.2f}"])
+    writer.writerow(["Duration (s)", f"{job.duration_seconds:.2f}"])
+    writer.writerow(["Total frames", job.total_frames])
+    writer.writerow(["Maximum faces", job.max_faces])
+    writer.writerow(["Total face detections", job.total_face_detections])
+    writer.writerow(["Processing time (s)", f"{job.processing_time_seconds:.2f}"])
+    writer.writerow(["Model", job.model_used])
+    writer.writerow([])
+    writer.writerow(["Frame", "Track ID", "X", "Y", "Width", "Height", "Confidence", "Eyes", "Smiles"])
+    for res in job.results.all().iterator():
+        writer.writerow(
+            [
+                res.frame_index,
+                res.track_id,
+                res.bbox_x,
+                res.bbox_y,
+                res.bbox_w,
+                res.bbox_h,
+                f"{res.confidence:.4f}" if res.confidence is not None else "N/A",
+                res.eye_count,
+                res.smile_count,
+            ]
+        )
+    return response
+
+
+@require_POST
+def save_video_job_to_gallery(request, job_id):
+    job = get_object_or_404(
+        VideoProcessingJob.objects.select_related("visitor", "session"),
+        job_id=job_id,
+        visitor_id=request.visitor_id,
+    )
+    abs_path = _safe_media_path(job.output_path)
+    if (
+        job.status != VideoProcessingJob.Status.COMPLETED
+        or abs_path is None
+        or not abs_path.is_file()
+    ):
+        return JsonResponse(
+            {"error": "Processed video is not available to save."},
+            status=400,
+        )
+    if job.is_saved:
+        existing = job.session.recordings.first()
+        if existing:
+            return JsonResponse(
+                {
+                    "id": existing.pk,
+                    "url": f"/detect/recordings/{existing.pk}/",
+                    "already_saved": True,
+                }
+            )
+
+    duration = max(1, int(round(job.duration_seconds or 1)))
+    with abs_path.open("rb") as fh:
+        recording = SavedRecording(
+            visitor=job.visitor,
+            session=job.session,
+            duration_seconds=duration,
+            source_mode=SavedRecording.SourceMode.VIDEO,
+            title=job.original_filename[:160],
+            faces_detected=job.max_faces,
+        )
+        recording.video.save(
+            f"video-{job.job_id}.mp4",
+            File(fh),
+            save=False,
+        )
+        recording.full_clean()
+        recording.save()
+
+    job.is_saved = True
+    job.save(update_fields=["is_saved"])
+    return JsonResponse(
+        {
+            "id": recording.pk,
+            "url": f"/detect/recordings/{recording.pk}/",
+        },
+        status=201,
+    )
+
+
+@require_POST
+def clear_video_job(request, job_id):
+    job = get_object_or_404(
+        VideoProcessingJob,
+        job_id=job_id,
+        visitor_id=request.visitor_id,
+    )
+    if job.is_terminal:
+        _remove_temp_file(job.input_path)
+        _remove_temp_file(job.output_path)
+        job.input_path = ""
+        job.output_path = ""
+        job.save(update_fields=["input_path", "output_path"])
+    return JsonResponse({"status": "cleared"})
 
 
 def history(request):
@@ -154,6 +953,8 @@ def export_history_csv(request):
     writer.writerow(
         [
             "Session ID",
+            "Mode",
+            "Model",
             "Started",
             "Ended",
             "Status",
@@ -169,6 +970,8 @@ def export_history_csv(request):
         writer.writerow(
             [
                 session.session_id,
+                session.get_mode_display(),
+                session.model_name,
                 session.started_at.isoformat(),
                 session.ended_at.isoformat() if session.ended_at else "",
                 session.get_status_display(),
@@ -192,6 +995,10 @@ def session_detail(request, session_id):
         session.records.all(),
         SESSION_SAMPLE_PAGE_SIZE,
     ).get_page(request.GET.get("records_page"))
+    results_page = Paginator(
+        session.detection_results.all(),
+        SESSION_SAMPLE_PAGE_SIZE,
+    ).get_page(request.GET.get("results_page"))
     return render(
         request,
         "detection/session_detail.html",
@@ -199,6 +1006,10 @@ def session_detail(request, session_id):
             "session": session,
             "records": records_page.object_list,
             "records_page": records_page,
+            "detection_results": results_page.object_list,
+            "results_page": results_page,
+            "image_record": session.image_records.first(),
+            "video_job": session.video_jobs.first(),
             "screenshots": session.screenshots.all(),
             "recordings": session.recordings.all(),
         },
@@ -217,6 +1028,8 @@ def export_session_csv(request, session_id):
     writer = csv.writer(response)
     writer.writerow(["Metric", "Value"])
     writer.writerow(["Session ID", session.session_id])
+    writer.writerow(["Mode", session.get_mode_display()])
+    writer.writerow(["Model", session.model_name])
     writer.writerow(["Started", session.started_at.isoformat()])
     writer.writerow([
         "Ended",
@@ -256,20 +1069,57 @@ def gallery(request):
     else:
         retention_form = VisitorRetentionForm(instance=instance)
 
-    screenshots_page = Paginator(
-        SavedScreenshot.objects.filter(
-            visitor_id=request.visitor_id,
-            user__isnull=True,
-        ).select_related("session"),
-        GALLERY_PAGE_SIZE,
-    ).get_page(request.GET.get("screenshots_page"))
-    recordings_page = Paginator(
-        SavedRecording.objects.filter(
-            visitor_id=request.visitor_id,
-            user__isnull=True,
-        ).select_related("session"),
-        GALLERY_PAGE_SIZE,
-    ).get_page(request.GET.get("recordings_page"))
+    filter_form = GalleryFilterForm(request.GET)
+    screenshots_qs = SavedScreenshot.objects.filter(
+        visitor_id=request.visitor_id,
+        user__isnull=True,
+    ).select_related("session")
+    recordings_qs = SavedRecording.objects.filter(
+        visitor_id=request.visitor_id,
+        user__isnull=True,
+    ).select_related("session")
+
+    if filter_form.is_valid():
+        cd = filter_form.cleaned_data
+        if cd.get("q"):
+            q = cd["q"].strip()
+            screenshots_qs = screenshots_qs.filter(
+                Q(title__icontains=q) | Q(source_mode__icontains=q)
+            )
+            recordings_qs = recordings_qs.filter(
+                Q(title__icontains=q) | Q(source_mode__icontains=q)
+            )
+        if cd.get("start_date"):
+            screenshots_qs = screenshots_qs.filter(
+                created_at__date__gte=cd["start_date"]
+            )
+            recordings_qs = recordings_qs.filter(
+                created_at__date__gte=cd["start_date"]
+            )
+        if cd.get("end_date"):
+            screenshots_qs = screenshots_qs.filter(
+                created_at__date__lte=cd["end_date"]
+            )
+            recordings_qs = recordings_qs.filter(
+                created_at__date__lte=cd["end_date"]
+            )
+        source_mode = cd.get("source_mode")
+        if source_mode == "live":
+            screenshots_qs = screenshots_qs.filter(source_mode="live")
+            recordings_qs = recordings_qs.filter(source_mode="live")
+        elif source_mode == "image":
+            screenshots_qs = screenshots_qs.filter(source_mode="image")
+            recordings_qs = recordings_qs.none()
+        elif source_mode == "video":
+            screenshots_qs = screenshots_qs.none()
+            recordings_qs = recordings_qs.filter(source_mode="video")
+
+    screenshots_page = Paginator(screenshots_qs, GALLERY_PAGE_SIZE).get_page(
+        request.GET.get("screenshots_page")
+    )
+    recordings_page = Paginator(recordings_qs, GALLERY_PAGE_SIZE).get_page(
+        request.GET.get("recordings_page")
+    )
     return render(
         request,
         "detection/gallery.html",
@@ -279,6 +1129,7 @@ def gallery(request):
             "recordings": recordings_page.object_list,
             "recordings_page": recordings_page,
             "retention_form": retention_form,
+            "filter_form": filter_form,
         },
     )
 
@@ -326,6 +1177,13 @@ async def webrtc_offer(request):
     ):
         return JsonResponse({"error": "A valid WebRTC offer is required."}, status=400)
 
+    preferred_model = (
+        payload.get("model_name")
+        if isinstance(payload.get("model_name"), str)
+        and payload.get("model_name").lower() in {"yunet", "haar"}
+        else settings.DEFAULT_DETECTOR_MODEL
+    )
+
     try:
         rtc_configuration, _ = new_ice_configuration()
     except ImproperlyConfigured:
@@ -345,7 +1203,10 @@ async def webrtc_offer(request):
 
     database_session = None
     try:
-        processor = await asyncio.to_thread(VisionFrameProcessor)
+        processor = await asyncio.to_thread(
+            VisionFrameProcessor,
+            model_name=preferred_model,
+        )
         visitor, _ = await sync_to_async(
             VisitorIdentity.objects.get_or_create,
             thread_sensitive=True,
@@ -353,7 +1214,11 @@ async def webrtc_offer(request):
         database_session = await sync_to_async(
             DetectionSession.objects.create,
             thread_sensitive=True,
-        )(visitor=visitor)
+        )(
+            visitor=visitor,
+            mode=DetectionSession.Mode.LIVE,
+            model_name=processor.active_model,
+        )
         peer = RTCPeerConnection(rtc_configuration)
     except (RuntimeError, OSError, cv2.error, DatabaseError):
         release_session_reservation(reservation)
@@ -410,7 +1275,7 @@ async def webrtc_offer(request):
                     session.session_uuid,
                 )
                 return
-            if not session.options.update(control):
+            if not session.options.update(control, processor=session.processor):
                 logger.warning(
                     "Unsupported WebRTC control message for session %s",
                     session.session_uuid,
@@ -454,6 +1319,7 @@ async def webrtc_offer(request):
             "sdp": peer.localDescription.sdp,
             "type": peer.localDescription.type,
             "session_id": session.session_uuid,
+            "model_used": processor.active_model,
         }
     )
 
@@ -508,6 +1374,9 @@ def upload_screenshot(request):
         visitor=session.visitor,
         session=session,
         image=form.cleaned_data["image"],
+        source_mode=SavedScreenshot.SourceMode.LIVE,
+        title=(form.cleaned_data.get("title") or "")[:160],
+        faces_detected=form.cleaned_data.get("faces_detected") or 0,
     )
     try:
         screenshot.full_clean()
@@ -534,6 +1403,9 @@ def upload_recording(request):
         session=session,
         video=form.cleaned_data["video"],
         duration_seconds=form.cleaned_data["duration_seconds"],
+        source_mode=SavedRecording.SourceMode.LIVE,
+        title=(form.cleaned_data.get("title") or "")[:160],
+        faces_detected=form.cleaned_data.get("faces_detected") or 0,
     )
     try:
         recording.full_clean()
@@ -591,6 +1463,9 @@ def delete_screenshot(request, pk):
     session_id = screenshot.session.session_id
     screenshot.delete()
     messages.success(request, "Screenshot deleted.")
+    next_url = request.POST.get("next")
+    if next_url == "gallery":
+        return redirect("detection:gallery")
     return redirect("detection:session_detail", session_id=session_id)
 
 
@@ -605,4 +1480,7 @@ def delete_recording(request, pk):
     session_id = recording.session.session_id
     recording.delete()
     messages.success(request, "Recording deleted.")
+    next_url = request.POST.get("next")
+    if next_url == "gallery":
+        return redirect("detection:gallery")
     return redirect("detection:session_detail", session_id=session_id)

@@ -1,3 +1,5 @@
+from django.db.models import Q
+
 from .models import DetectionSession
 
 SESSION_HISTORY_ORDERINGS = {
@@ -17,11 +19,18 @@ def visitor_sessions(visitor_id):
 
 def filtered_history_queryset(visitor_id, filters):
     sessions = visitor_sessions(visitor_id)
-    if filters["status"]:
+    if filters.get("mode"):
+        sessions = sessions.filter(mode=filters["mode"])
+    if filters.get("status"):
         sessions = sessions.filter(status=filters["status"])
-    if filters["start_date"]:
+    if filters.get("start_date"):
         sessions = sessions.filter(started_at__date__gte=filters["start_date"])
-    if filters["end_date"]:
+    if filters.get("end_date"):
         sessions = sessions.filter(started_at__date__lte=filters["end_date"])
-    ordering = filters["order"] or "newest"
+    if filters.get("q"):
+        query = filters["q"].strip()
+        sessions = sessions.filter(
+            Q(model_name__icontains=query) | Q(session_id__icontains=query)
+        )
+    ordering = filters.get("order") or "newest"
     return sessions.order_by(*SESSION_HISTORY_ORDERINGS[ordering])
