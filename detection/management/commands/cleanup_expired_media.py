@@ -1,6 +1,8 @@
-import uuid
 from datetime import timedelta
+from pathlib import Path
+import uuid
 
+from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.db.models import QuerySet
 from django.utils import timezone
@@ -8,16 +10,18 @@ from django.utils import timezone
 from accounts.models import UserProfile
 from detection.models import (
     DetectionSession,
+    ImageProcessingRecord,
     SavedRecording,
     SavedScreenshot,
+    VideoProcessingJob,
     VisitorIdentity,
 )
 
 
 class Command(BaseCommand):
     help = (
-        "Preview or remove expired screenshots and recordings according to "
-        "each visitor's retention preference."
+        "Preview or remove expired screenshots, recordings, and optional temporary "
+        "processing files according to visitor retention and expiry settings."
     )
 
     def add_arguments(self, parser):
@@ -25,6 +29,11 @@ class Command(BaseCommand):
             "--execute",
             action="store_true",
             help="Delete expired media. Without this flag, only report counts.",
+        )
+        parser.add_argument(
+            "--include-temp",
+            action="store_true",
+            help="Also remove expired temporary image/video job files.",
         )
         owner_filter = parser.add_mutually_exclusive_group()
         owner_filter.add_argument(
@@ -83,6 +92,17 @@ class Command(BaseCommand):
                 f"{totals['recordings']} recording(s)."
             )
         )
+
+        if options["include_temp"]:
+            temp_removed = self._clean_temp_files(
+                execute=execute,
+                visitor_id=options["visitor_id"],
+            )
+            self.stdout.write(
+                f"{action} {temp_removed['images']} temp image(s) and "
+                f"{temp_removed['videos']} temp video job file(s)."
+            )
+
         if not execute:
             self.stdout.write("Dry run only. Pass --execute to remove expired media.")
 
@@ -115,9 +135,53 @@ class Command(BaseCommand):
         return totals
 
     @staticmethod
+    def _clean_temp_files(execute: bool, visitor_id=None):
+        cutoff = timezone.now() - timedelta(hours=settings.TEMP_JOB_EXPIRY_HOURS)
+        media_root = Path(settings.MEDIA_ROOT).resolve()
+
+        images_qs = ImageProcessingRecord.objects.filter(
+            created_at__lt=cutoff
+        ).exclude(temp_annotated_path="")
+        videos_qs = VideoProcessingJob.objects.filter(
+            created_at__lt=cutoff,
+            status__in=[
+                VideoProcessingJob.Status.COMPLETED,
+                VideoProcessingJob.Status.CANCELLED,
+                VideoProcessingJob.Status.FAILED,
+            ],
+        ).exclude(output_path="", input_path="")
+
+        if visitor_id is not None:
+            images_qs = images_qs.filter(visitor_id=visitor_id)
+            videos_qs = videos_qs.filter(visitor_id=visitor_id)
+
+        image_count = images_qs.count()
+        video_count = videos_qs.count()
+        if execute:
+            for rec in images_qs.iterator(chunk_size=100):
+                _unlink_safe(media_root, rec.temp_annotated_path)
+                rec.temp_annotated_path = ""
+                rec.save(update_fields=["temp_annotated_path"])
+            for job in videos_qs.iterator(chunk_size=100):
+                _unlink_safe(media_root, job.input_path)
+                _unlink_safe(media_root, job.output_path)
+                job.input_path = ""
+                job.output_path = ""
+                job.save(update_fields=["input_path", "output_path"])
+        return {"images": image_count, "videos": video_count}
+
+    @staticmethod
     def _process(queryset: QuerySet, execute: bool) -> int:
         count = queryset.count()
         if execute:
             for asset in queryset.iterator(chunk_size=200):
                 asset.delete()
         return count
+
+
+def _unlink_safe(media_root: Path, rel_path: str):
+    if not rel_path:
+        return
+    target = (media_root / rel_path).resolve()
+    if media_root in target.parents and target.is_file():
+        target.unlink(missing_ok=True)
