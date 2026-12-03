@@ -41,6 +41,12 @@ def camera_recording_fps(camera):
     return reported_fps
 
 
+def update_fps(fps, previous_time, now):
+    """Smooth frame-rate estimates while guarding against zero elapsed time."""
+    instant_fps = 1.0 / max(now - previous_time, 1e-6)
+    return instant_fps if fps == 0 else 0.85 * fps + 0.15 * instant_fps
+
+
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description="Run the Smart Vision desktop app.")
     parser.add_argument(
@@ -98,8 +104,7 @@ def run(camera_index=None):
 
                 # FPS estimate
                 now = time.perf_counter()
-                instant_fps = 1.0 / max(now - previous_time, 1e-6)
-                fps = instant_fps if fps == 0 else (0.85 * fps + 0.15 * instant_fps)
+                fps = update_fps(fps, previous_time, now)
                 previous_time = now
 
                 for index, item in enumerate(results):
@@ -198,6 +203,7 @@ def run(camera_index=None):
                 break
             elif key == ord("p"):
                 paused = not paused
+                previous_time = time.perf_counter()
             elif key == ord("e"):
                 detect_eyes = not detect_eyes
             elif key == ord("m"):

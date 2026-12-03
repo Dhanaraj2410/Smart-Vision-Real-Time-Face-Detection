@@ -9,6 +9,7 @@ from smart_vision.app import (
     camera_recording_fps,
     parse_args,
     timestamped_output_path,
+    update_fps,
 )
 from smart_vision.detector import (
     FaceDetectorEngine,
@@ -20,6 +21,14 @@ from detection.processing import VisionFrameProcessor
 
 
 class EngineAndTrackerTests(unittest.TestCase):
+    def test_fps_estimate_uses_time_since_resume_not_pause_duration(self):
+        resumed_at = 100.0
+        next_frame_at = 100.05
+
+        estimate = update_fps(30.0, resumed_at, next_frame_at)
+
+        self.assertAlmostEqual(estimate, 28.5)
+
     def test_desktop_cli_accepts_camera_index_and_rejects_negative_values(self):
         self.assertEqual(parse_args(["--camera-index", "2"]).camera_index, 2)
         with self.assertRaises(SystemExit):
