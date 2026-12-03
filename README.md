@@ -129,6 +129,12 @@ pip install -r requirements.txt
 python main.py
 ```
 
+If the webcam is not camera `0`, select another device index:
+
+```powershell
+python main.py --camera-index 1
+```
+
 Run the unit tests from the project root:
 
 ```powershell

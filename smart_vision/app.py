@@ -1,3 +1,4 @@
+import argparse
 import math
 import cv2
 from datetime import datetime
@@ -40,12 +41,27 @@ def camera_recording_fps(camera):
     return reported_fps
 
 
-def run():
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description="Run the Smart Vision desktop app.")
+    parser.add_argument(
+        "--camera-index",
+        type=int,
+        default=config.CAMERA_INDEX,
+        help="webcam index to open (default: %(default)s)",
+    )
+    arguments = parser.parse_args(argv)
+    if arguments.camera_index < 0:
+        parser.error("--camera-index must be zero or greater")
+    return arguments
+
+
+def run(camera_index=None):
     detector = VisionDetector()
     tracker = CentroidTracker()
     analytics = SessionAnalytics()
 
-    camera = cv2.VideoCapture(config.CAMERA_INDEX)
+    camera_index = config.CAMERA_INDEX if camera_index is None else camera_index
+    camera = cv2.VideoCapture(camera_index)
     if not camera.isOpened():
         camera.release()
         raise RuntimeError(
@@ -243,4 +259,4 @@ def run():
 
 
 if __name__ == "__main__":
-    run()
+    run(camera_index=parse_args().camera_index)

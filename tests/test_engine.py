@@ -5,7 +5,11 @@ import tempfile
 
 import numpy as np
 
-from smart_vision.app import camera_recording_fps, timestamped_output_path
+from smart_vision.app import (
+    camera_recording_fps,
+    parse_args,
+    timestamped_output_path,
+)
 from smart_vision.detector import (
     FaceDetectorEngine,
     assess_image_quality,
@@ -16,6 +20,11 @@ from detection.processing import VisionFrameProcessor
 
 
 class EngineAndTrackerTests(unittest.TestCase):
+    def test_desktop_cli_accepts_camera_index_and_rejects_negative_values(self):
+        self.assertEqual(parse_args(["--camera-index", "2"]).camera_index, 2)
+        with self.assertRaises(SystemExit):
+            parse_args(["--camera-index", "-1"])
+
     def test_recording_uses_a_valid_camera_fps_or_fallback(self):
         class FakeCamera:
             def __init__(self, fps):
