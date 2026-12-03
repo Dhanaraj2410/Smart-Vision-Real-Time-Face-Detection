@@ -400,13 +400,20 @@ def extract_face_crops(frame, results, padding_ratio=0.15, max_crops=12):
     img_h, img_w = frame.shape[:2]
     crops = []
     for index, item in enumerate(results[:max_crops]):
-        x, y, w, h = item["box"]
+        try:
+            x, y, w, h = (int(value) for value in item["box"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if w <= 0 or h <= 0:
+            continue
         pad_x = int(w * padding_ratio)
         pad_y = int(h * padding_ratio)
         x0 = max(0, x - pad_x)
         y0 = max(0, y - pad_y)
-        x1 = min(img_w, x + w + pad_x)
-        y1 = min(img_h, y + h + pad_y)
+        x1 = max(0, min(img_w, x + w + pad_x))
+        y1 = max(0, min(img_h, y + h + pad_y))
+        if x0 >= x1 or y0 >= y1:
+            continue
         crop = frame[y0:y1, x0:x1]
         if crop.size:
             crops.append({"index": index, "image": crop})

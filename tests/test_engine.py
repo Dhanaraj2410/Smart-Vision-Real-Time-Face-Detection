@@ -6,7 +6,11 @@ import tempfile
 import numpy as np
 
 from smart_vision.app import camera_recording_fps, timestamped_output_path
-from smart_vision.detector import FaceDetectorEngine, assess_image_quality
+from smart_vision.detector import (
+    FaceDetectorEngine,
+    assess_image_quality,
+    extract_face_crops,
+)
 from smart_vision.tracker import FaceTracker
 from detection.processing import VisionFrameProcessor
 
@@ -70,6 +74,21 @@ class EngineAndTrackerTests(unittest.TestCase):
         self.assertIn("sharpness", quality)
         self.assertIn("brightness", quality)
         self.assertIn("quality_label", quality)
+
+    def test_face_crops_skip_outside_boxes_and_clip_partial_boxes(self):
+        frame = np.zeros((20, 30, 3), dtype=np.uint8)
+        crops = extract_face_crops(
+            frame,
+            [
+                {"box": (-20, 4, 5, 5)},
+                {"box": (-2, 3, 8, 7)},
+                {"box": (2, 2, -1, 4)},
+            ],
+            padding_ratio=0,
+        )
+
+        self.assertEqual([item["index"] for item in crops], [1])
+        self.assertEqual(crops[0]["image"].shape, (7, 6, 3))
 
 
 if __name__ == "__main__":
