@@ -111,7 +111,24 @@
     }
   }
 
-  function handleFileSelected(file) {
+  async function clearCurrentResult() {
+    if (!currentRecord?.clear_url) return true;
+    try {
+      const response = await fetch(currentRecord.clear_url, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "X-CSRFToken": csrfToken },
+      });
+      if (!response.ok) throw new Error("Could not clear the previous image result.");
+      currentRecord = null;
+      return true;
+    } catch (error) {
+      showToast(error.message, "warning");
+      return false;
+    }
+  }
+
+  async function handleFileSelected(file) {
     if (!file) return;
     const ext = file.name.split(".").pop().toLowerCase();
     if (!["jpg", "jpeg", "png", "webp"].includes(ext)) {
@@ -122,8 +139,8 @@
       showToast("Selected image exceeds the 15 MB upload limit.", "warning");
       return;
     }
+    if (!(await clearCurrentResult())) return;
     selectedFile = file;
-    currentRecord = null;
     zoomScale = 1;
     applyZoom();
 
@@ -278,15 +295,8 @@
   }
 
   async function clearWorkspace() {
-    if (currentRecord?.clear_url) {
-      fetch(currentRecord.clear_url, {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "X-CSRFToken": csrfToken },
-      }).catch(() => {});
-    }
+    if (!(await clearCurrentResult())) return;
     selectedFile = null;
-    currentRecord = null;
     fileInput.value = "";
     if (originalObjectUrl) {
       URL.revokeObjectURL(originalObjectUrl);
@@ -327,14 +337,14 @@
     dropzone.classList.add("is-dragover");
   });
   dropzone.addEventListener("dragleave", () => dropzone.classList.remove("is-dragover"));
-  dropzone.addEventListener("drop", (e) => {
+  dropzone.addEventListener("drop", async (e) => {
     e.preventDefault();
     dropzone.classList.remove("is-dragover");
-    if (e.dataTransfer?.files?.length) handleFileSelected(e.dataTransfer.files[0]);
+    if (e.dataTransfer?.files?.length) await handleFileSelected(e.dataTransfer.files[0]);
   });
 
-  fileInput.addEventListener("change", () => {
-    if (fileInput.files?.length) handleFileSelected(fileInput.files[0]);
+  fileInput.addEventListener("change", async () => {
+    if (fileInput.files?.length) await handleFileSelected(fileInput.files[0]);
   });
   replaceBtn.addEventListener("click", () => fileInput.click());
   clearBtn.addEventListener("click", clearWorkspace);
