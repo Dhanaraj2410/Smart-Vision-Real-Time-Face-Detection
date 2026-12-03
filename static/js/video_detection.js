@@ -30,6 +30,9 @@
   let localPreviewUrl = null;
   let activeJobId = null;
   let pollTimer = null;
+  let pollingEnabled = false;
+  let pollRequestInFlight = false;
+  let pollFailures = 0;
 
   function setStatus(label, style = "secondary") {
     statusBadge.textContent = label;
@@ -50,9 +53,10 @@
 
   function stopPolling() {
     if (pollTimer) {
-      window.clearInterval(pollTimer);
+      window.clearTimeout(pollTimer);
       pollTimer = null;
     }
+    pollingEnabled = false;
   }
 
   function handleFileSelected(file) {
@@ -145,8 +149,9 @@
       pauseBtn.classList.remove("d-none");
       cancelBtn.classList.remove("d-none");
       setStatus("Processing video", "info");
+      pollingEnabled = true;
+      pollFailures = 0;
       pollJobStatus();
-      pollTimer = window.setInterval(pollJobStatus, 750);
     } catch (err) {
       showToast(err.message, "danger");
       setStatus("Upload failed", "danger");
@@ -155,13 +160,15 @@
   }
 
   async function pollJobStatus() {
-    if (!activeJobId) return;
+    if (!activeJobId || !pollingEnabled || pollRequestInFlight) return;
+    pollRequestInFlight = true;
     try {
       const response = await fetch(`/detect/api/videos/jobs/${activeJobId}/status/`, {
         credentials: "same-origin",
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Status check failed.");
+      pollFailures = 0;
 
       const pct = Number(data.progress_percent || 0);
       progressPercent.textContent = pct.toFixed(1);
@@ -235,8 +242,16 @@
         showToast(data.error_message || "Video processing failed.", "danger");
       }
     } catch (err) {
-      stopPolling();
-      showToast(err.message, "danger");
+      pollFailures += 1;
+      if (pollFailures === 1) {
+        showToast("Video status is temporarily unavailable; retrying.", "warning");
+      }
+    } finally {
+      pollRequestInFlight = false;
+      if (pollingEnabled && activeJobId) {
+        const delay = Math.min(15000, 750 * (2 ** Math.min(pollFailures, 4)));
+        pollTimer = window.setTimeout(pollJobStatus, delay);
+      }
     }
   }
 
