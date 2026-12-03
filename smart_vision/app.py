@@ -1,3 +1,4 @@
+import math
 import cv2
 from datetime import datetime
 import time
@@ -29,6 +30,14 @@ def timestamped_output_path(directory, stem, suffix, now=None):
     """Build a timestamped output path that remains unique within one second."""
     timestamp = (now or datetime.now()).strftime("%Y%m%d_%H%M%S_%f")
     return directory / f"{stem}_{timestamp}{suffix}"
+
+
+def camera_recording_fps(camera):
+    """Return a plausible capture FPS, falling back when drivers report junk."""
+    reported_fps = float(camera.get(cv2.CAP_PROP_FPS))
+    if not math.isfinite(reported_fps) or not 1.0 <= reported_fps <= 120.0:
+        return 20.0
+    return reported_fps
 
 
 def run():
@@ -201,7 +210,10 @@ def run():
                     height, width = frame.shape[:2]
                     fourcc = cv2.VideoWriter_fourcc(*"mp4v")
                     video_writer = cv2.VideoWriter(
-                        str(path), fourcc, 20.0, (width, height)
+                        str(path),
+                        fourcc,
+                        camera_recording_fps(camera),
+                        (width, height),
                     )
                     if not video_writer.isOpened():
                         video_writer.release()

@@ -5,13 +5,26 @@ import tempfile
 
 import numpy as np
 
-from smart_vision.app import timestamped_output_path
+from smart_vision.app import camera_recording_fps, timestamped_output_path
 from smart_vision.detector import FaceDetectorEngine, assess_image_quality
 from smart_vision.tracker import FaceTracker
 from detection.processing import VisionFrameProcessor
 
 
 class EngineAndTrackerTests(unittest.TestCase):
+    def test_recording_uses_a_valid_camera_fps_or_fallback(self):
+        class FakeCamera:
+            def __init__(self, fps):
+                self.fps = fps
+
+            def get(self, _property):
+                return self.fps
+
+        self.assertEqual(camera_recording_fps(FakeCamera(29.97)), 29.97)
+        self.assertEqual(camera_recording_fps(FakeCamera(0)), 20.0)
+        self.assertEqual(camera_recording_fps(FakeCamera(float("nan"))), 20.0)
+        self.assertEqual(camera_recording_fps(FakeCamera(240)), 20.0)
+
     def test_output_paths_do_not_collide_within_the_same_second(self):
         first = datetime(2026, 12, 3, 23, 45, 10, 123456)
         second = datetime(2026, 12, 3, 23, 45, 10, 654321)
