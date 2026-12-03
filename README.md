@@ -74,7 +74,7 @@ The web upload pipeline defaults to OpenCV YuNet (`smart_vision/weights/face_det
 
 YuNet was retained over adding SCRFD or MediaPipe dependencies because the project already bundles its MIT-licensed weights and OpenCV supports CPU inference. OpenCV Zoo publishes WIDER Face validation AP scores of 0.834 (easy), 0.824 (medium), and 0.708 (hard) for YuNet. These upstream benchmark figures are not measurements of this application or proof that every crowd face will be detected.
 
-Large images and video frames are first analyzed at a profile-selected scale and, when **Small-face mode** is enabled, also scanned in overlapping tiles from the original-resolution frame. Tile coordinates and landmarks are mapped back to the source frame, then overlapping boxes are deduplicated with IoU-based suppression. Video output is resized only after detection and annotation; the selected frame interval defaults to every frame. The settings below describe uploaded-video controls; image uploads retain their existing defaults.
+Large images and video frames are first analyzed at a profile-selected scale and, when **Small-face mode** is enabled, also scanned in overlapping tiles from the original-resolution frame. Tile coordinates and landmarks are mapped back to the source frame, then overlapping boxes are deduplicated with IoU-based suppression. The balanced profile uses 1280 px tiles, reducing a 1920×1080 scan from six tile inferences to two while retaining the full-frame pass and overlap. Video output is resized only after detection and annotation; the selected frame interval defaults to every frame. The settings below describe uploaded-video controls; image uploads retain their existing defaults.
 
 | Video setting | Default | Other choices |
 |---|---:|---|

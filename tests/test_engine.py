@@ -142,6 +142,44 @@ class EngineAndTrackerTests(unittest.TestCase):
         self.assertEqual(stats["detections"][0]["confidence"], 0.92)
         self.assertEqual(stats["detections"][0]["landmarks"], [(605, 110)])
 
+    def test_balanced_1080p_small_face_scan_limits_redundant_tile_inferences(self):
+        class CountingDetector:
+            active_model = "fake"
+            model_key = "fake"
+            supports_confidence = True
+
+            def __init__(self):
+                self.frame_shapes = []
+
+            def analyze(
+                self,
+                frame,
+                detect_eyes=True,
+                detect_smiles=True,
+                confidence_threshold=0.45,
+                min_face_size=(16, 16),
+            ):
+                self.frame_shapes.append(frame.shape[:2])
+                return []
+
+        detector = CountingDetector()
+        processor = VisionFrameProcessor(detector=detector, min_face_size=24)
+        frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+
+        _, stats = processor.process_highres(
+            frame,
+            eyes_enabled=False,
+            smiles_enabled=False,
+            processing_mode="balanced",
+            small_face_mode=True,
+        )
+
+        self.assertEqual(stats["tile_count"], 2)
+        self.assertEqual(
+            detector.frame_shapes,
+            [(540, 960), (1080, 1280), (1080, 1280)],
+        )
+
     def test_quality_check_returns_expected_keys(self):
         frame = np.random.default_rng(42).integers(0, 255, (120, 160, 3), dtype=np.uint8)
         quality = assess_image_quality(frame)

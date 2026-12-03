@@ -11,7 +11,7 @@ from smart_vision.tracker import FaceTracker
 logger = logging.getLogger(__name__)
 
 PROCESSING_PROFILES = {
-    "balanced": {"max_detect_dim": 960, "tile_size": 960, "tile_overlap": 0.20},
+    "balanced": {"max_detect_dim": 960, "tile_size": 1280, "tile_overlap": 0.20},
     "high_accuracy": {
         "max_detect_dim": 1280,
         "tile_size": 768,
