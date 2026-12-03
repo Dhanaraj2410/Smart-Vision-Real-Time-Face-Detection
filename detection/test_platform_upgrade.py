@@ -29,7 +29,11 @@ from .models import (
     VisitorIdentity,
 )
 from .streaming import StreamOptions
-from .video_pipeline import StreamingVideoWriter
+from .video_pipeline import (
+    StreamingVideoWriter,
+    _claim_video_job,
+    _mark_job_failed,
+)
 
 
 def _make_jpeg_bytes(width=320, height=240, color=(120, 160, 200), fmt="JPEG"):
@@ -324,6 +328,58 @@ class VideoDetectionWorkflowTests(TestCase):
         cancel_resp = self.client.post(reverse("detection:cancel_video_job", args=(job.job_id,)))
         self.assertEqual(cancel_resp.status_code, 200)
         self.assertEqual(cancel_resp.json()["status"], "cancelled")
+
+    def test_worker_claim_preserves_pause_and_cancel_state(self):
+        visitor = VisitorIdentity.objects.create(visitor_id=uuid.uuid4())
+        session = DetectionSession.objects.create(visitor=visitor, mode="video")
+        paused_job = VideoProcessingJob.objects.create(
+            visitor=visitor,
+            session=session,
+            original_filename="paused.mp4",
+            video_format="mp4",
+            status=VideoProcessingJob.Status.PAUSED,
+        )
+
+        self.assertTrue(_claim_video_job(paused_job))
+        paused_job.refresh_from_db()
+        self.assertEqual(paused_job.status, VideoProcessingJob.Status.PAUSED)
+        self.assertIsNone(paused_job.started_at)
+
+        input_path = Path(self.temp_media.name) / "temp_uploads" / "cancelled.mp4"
+        input_path.parent.mkdir(parents=True, exist_ok=True)
+        input_path.write_bytes(b"cancelled input")
+        cancelled_job = VideoProcessingJob.objects.create(
+            visitor=visitor,
+            session=session,
+            original_filename="cancelled.mp4",
+            video_format="mp4",
+            input_path="temp_uploads/cancelled.mp4",
+            status=VideoProcessingJob.Status.CANCELLED,
+        )
+
+        self.assertFalse(_claim_video_job(cancelled_job))
+        cancelled_job.refresh_from_db()
+        self.assertEqual(cancelled_job.status, VideoProcessingJob.Status.CANCELLED)
+        self.assertEqual(cancelled_job.input_path, "")
+        self.assertFalse(input_path.exists())
+
+    def test_failure_does_not_overwrite_cancelled_video_job(self):
+        visitor = VisitorIdentity.objects.create(visitor_id=uuid.uuid4())
+        session = DetectionSession.objects.create(visitor=visitor, mode="video")
+        job = VideoProcessingJob.objects.create(
+            visitor=visitor,
+            session=session,
+            original_filename="cancelled.mp4",
+            video_format="mp4",
+            status=VideoProcessingJob.Status.CANCELLED,
+        )
+
+        _mark_job_failed(job, "late worker error")
+
+        job.refresh_from_db()
+        session.refresh_from_db()
+        self.assertEqual(job.status, VideoProcessingJob.Status.CANCELLED)
+        self.assertEqual(session.status, DetectionSession.Status.ACTIVE)
 
     def test_cleanup_expired_media_removes_expired_temp_files(self):
         visitor = VisitorIdentity.objects.create(visitor_id=uuid.uuid4())

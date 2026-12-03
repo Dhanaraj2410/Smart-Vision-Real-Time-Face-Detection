@@ -116,6 +116,49 @@ def _delete_temp_file(relative_path):
         target.unlink(missing_ok=True)
 
 
+def _claim_video_job(job):
+    """Claim a queued job without overwriting a concurrent pause or cancel."""
+    started_at = timezone.now()
+    claimed = VideoProcessingJob.objects.filter(
+        pk=job.pk,
+        status=VideoProcessingJob.Status.QUEUED,
+    ).update(
+        status=VideoProcessingJob.Status.PROCESSING,
+        started_at=started_at,
+    )
+    if claimed:
+        job.status = VideoProcessingJob.Status.PROCESSING
+        job.started_at = started_at
+        return True
+
+    job.refresh_from_db(fields=["status", "started_at", "input_path"])
+    if job.status == VideoProcessingJob.Status.CANCELLED:
+        _delete_temp_file(job.input_path)
+        VideoProcessingJob.objects.filter(
+            pk=job.pk,
+            status=VideoProcessingJob.Status.CANCELLED,
+        ).update(input_path="")
+        return False
+
+    if job.status == VideoProcessingJob.Status.PAUSED:
+        return job.started_at is None
+
+    if (
+        job.status == VideoProcessingJob.Status.PROCESSING
+        and job.started_at is None
+    ):
+        claimed = VideoProcessingJob.objects.filter(
+            pk=job.pk,
+            status=VideoProcessingJob.Status.PROCESSING,
+            started_at__isnull=True,
+        ).update(started_at=started_at)
+        if claimed:
+            job.started_at = started_at
+        return bool(claimed)
+
+    return False
+
+
 def _draw_cached_detections(frame, cached_detections, box_color, privacy_enabled, blur_mode):
     rendered = frame.copy()
     if not cached_detections:
@@ -170,8 +213,7 @@ def run_video_processing_job(job_id):
         logger.warning("VideoProcessingJob %s does not exist.", job_id)
         return
 
-    if job.status == VideoProcessingJob.Status.CANCELLED:
-        _delete_temp_file(job.input_path)
+    if not _claim_video_job(job):
         return
 
     input_abs = _media_abs_path(job.input_path)
@@ -202,10 +244,8 @@ def run_video_processing_job(job_id):
         show_confidence=show_confidence,
     )
 
-    job.status = VideoProcessingJob.Status.PROCESSING
-    job.started_at = timezone.now()
     job.model_used = processor.active_model
-    job.save(update_fields=["status", "started_at", "model_used"])
+    job.save(update_fields=["model_used"])
 
     cap = cv2.VideoCapture(str(input_abs))
     if not cap.isOpened():
@@ -444,12 +484,20 @@ def run_video_processing_job(job_id):
 
 
 def _mark_job_failed(job, message):
-    VideoProcessingJob.objects.filter(pk=job.pk).update(
+    updated = VideoProcessingJob.objects.filter(
+        pk=job.pk,
+        status__in=[
+            VideoProcessingJob.Status.QUEUED,
+            VideoProcessingJob.Status.PROCESSING,
+            VideoProcessingJob.Status.PAUSED,
+        ],
+    ).update(
         status=VideoProcessingJob.Status.FAILED,
         error_message=message[:1000],
         completed_at=timezone.now(),
     )
-    DetectionSession.objects.filter(pk=job.session_id).update(
-        status=DetectionSession.Status.FAILED,
-        ended_at=timezone.now(),
-    )
+    if updated:
+        DetectionSession.objects.filter(pk=job.session_id).update(
+            status=DetectionSession.Status.FAILED,
+            ended_at=timezone.now(),
+        )
