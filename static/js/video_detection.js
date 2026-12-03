@@ -54,13 +54,19 @@
       activePreviewMode = mode;
     }
     const processed = mode === "processed";
-    originalPreviewBtn.classList.toggle("active", !processed);
-    originalPreviewBtn.setAttribute("aria-pressed", String(!processed));
-    processedPreviewBtn.classList.toggle("active", processed);
-    processedPreviewBtn.setAttribute("aria-pressed", String(processed));
-    previewLabel.textContent = processed
-      ? "Processed Video (Face Detection)"
-      : "Original Video";
+    if (originalPreviewBtn) {
+      originalPreviewBtn.classList.toggle("active", !processed);
+      originalPreviewBtn.setAttribute("aria-pressed", String(!processed));
+    }
+    if (processedPreviewBtn) {
+      processedPreviewBtn.classList.toggle("active", processed);
+      processedPreviewBtn.setAttribute("aria-pressed", String(processed));
+    }
+    if (previewLabel) {
+      previewLabel.textContent = processed
+        ? "Processed Video (Face Detection)"
+        : "Original Video";
+    }
     player.setAttribute(
       "aria-label",
       processed ? "Processed video with face detections" : "Original video preview"
@@ -142,7 +148,7 @@
     localPreviewUrl = URL.createObjectURL(file);
     processedPreviewUrl = null;
     activePreviewMode = null;
-    processedPreviewBtn.disabled = true;
+    if (processedPreviewBtn) processedPreviewBtn.disabled = true;
     player.onloadedmetadata = () => {
       document.getElementById("vidResolution").textContent =
         `${player.videoWidth || "-"} × ${player.videoHeight || "-"}`;
@@ -155,7 +161,8 @@
     document.getElementById("vidSourceFps").textContent = "-";
     document.getElementById("vidTotalFrames").textContent = "-";
     document.getElementById("vidMaxFaces").textContent = "0";
-    document.getElementById("vidCurrentFaces").textContent = "0";
+    const currentFaces = document.getElementById("vidCurrentFaces");
+    if (currentFaces) currentFaces.textContent = "0";
     document.getElementById("vidTotalFaces").textContent = "0";
     document.getElementById("vidProcFps").textContent = "0.0";
     document.getElementById("vidElapsed").textContent = "0.0";
@@ -248,7 +255,8 @@
       document.getElementById("jobTotalFrames").textContent = data.total_frames;
       document.getElementById("jobProcFps").textContent = Number(data.processed_fps).toFixed(1);
       document.getElementById("vidMaxFaces").textContent = data.max_faces;
-      document.getElementById("vidCurrentFaces").textContent = data.current_face_count;
+      const currentFaces = document.getElementById("vidCurrentFaces");
+      if (currentFaces) currentFaces.textContent = data.current_face_count;
       document.getElementById("vidTotalFaces").textContent = data.total_face_detections;
       document.getElementById("vidDetectorInfo").textContent =
         `${data.model_used} · ${data.processing_mode} · ${data.small_face_mode ? "small-face tiles on" : "tiles off"}`;
@@ -276,7 +284,7 @@
 
         if (data.preview_url) {
           processedPreviewUrl = `${data.preview_url}?t=${Date.now()}`;
-          processedPreviewBtn.disabled = false;
+          if (processedPreviewBtn) processedPreviewBtn.disabled = false;
           showVideoPreview("processed");
         }
         if (data.download_url) {
@@ -389,7 +397,7 @@
     downloadBtn.classList.add("d-none");
     saveGalleryBtn.classList.add("d-none");
     exportCsvBtn.classList.add("d-none");
-    processedPreviewBtn.disabled = true;
+    if (processedPreviewBtn) processedPreviewBtn.disabled = true;
     progressBar.style.width = "0%";
     progressBar.classList.add("progress-bar-animated");
     setStatus("Ready for video", "secondary");
@@ -417,8 +425,12 @@
     if (fileInput.files?.length) await handleFileSelected(fileInput.files[0]);
   });
   startBtn.addEventListener("click", startProcessing);
-  originalPreviewBtn.addEventListener("click", () => showVideoPreview("original"));
-  processedPreviewBtn.addEventListener("click", () => showVideoPreview("processed"));
+  if (originalPreviewBtn) {
+    originalPreviewBtn.addEventListener("click", () => showVideoPreview("original"));
+  }
+  if (processedPreviewBtn) {
+    processedPreviewBtn.addEventListener("click", () => showVideoPreview("processed"));
+  }
   pauseBtn.addEventListener("click", () => jobAction("pause"));
   resumeBtn.addEventListener("click", () => jobAction("resume"));
   cancelBtn.addEventListener("click", () => jobAction("cancel"));
