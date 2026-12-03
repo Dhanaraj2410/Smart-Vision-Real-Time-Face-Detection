@@ -1,0 +1,195 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Image Face Detection · Smart Vision{% endblock %}
+{% block content %}
+<div class="live-page">
+  <header class="live-page-header">
+    <div>
+      <p class="section-eyebrow mb-1">Smart Vision / Image Workspace</p>
+      <h1 class="h2 mb-1">Image Face Detection</h1>
+      <p class="live-page-lede mb-0">Upload JPG, JPEG, PNG, or WEBP images to detect faces, inspect confidence scores, compare before and after, and download annotated results.</p>
+    </div>
+    <span class="live-status live-status-secondary" id="imageStatus" role="status" aria-live="polite">Ready for image</span>
+  </header>
+
+  <section class="vision-workspace" aria-label="Image detection workspace">
+    <!-- Left Column: Controls -->
+    <aside class="workspace-sidebar">
+      <section class="workspace-panel">
+        <h2 class="h6 fw-bold text-uppercase text-secondary mb-3">Detection Controls</h2>
+        <div class="mb-3">
+          <label class="form-label small fw-semibold" for="imgModel">Detection model</label>
+          <select class="form-select form-select-sm" id="imgModel">
+            <option value="yunet" selected>OpenCV YuNet (ONNX)</option>
+            <option value="haar">OpenCV Haar Cascade</option>
+          </select>
+        </div>
+        <div class="mb-3">
+          <div class="d-flex justify-content-between small fw-semibold mb-1">
+            <label for="imgConfidence">Confidence threshold</label>
+            <span class="font-mono" id="imgConfidenceValue">0.60</span>
+          </div>
+          <input class="form-range" id="imgConfidence" type="range" min="0.25" max="0.95" step="0.05" value="0.60">
+        </div>
+        <div class="mb-3">
+          <div class="d-flex justify-content-between small fw-semibold mb-1">
+            <label for="imgMinFace">Min face size (px)</label>
+            <span class="font-mono" id="imgMinFaceValue">40</span>
+          </div>
+          <input class="form-range" id="imgMinFace" type="range" min="20" max="200" step="5" value="40">
+        </div>
+        <div class="row g-2 mb-3">
+          <div class="col-6">
+            <label class="form-label small fw-semibold" for="imgBoxColor">Box color</label>
+            <select class="form-select form-select-sm" id="imgBoxColor">
+              {% for preset in box_color_presets %}
+                <option value="{{ preset.key }}">{{ preset.label }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="col-6">
+            <label class="form-label small fw-semibold" for="imgBlurMode">Blur style</label>
+            <select class="form-select form-select-sm" id="imgBlurMode">
+              <option value="pixelate" selected>Pixelate</option>
+              <option value="gaussian">Gaussian Blur</option>
+            </select>
+          </div>
+        </div>
+        <div class="live-settings">
+          <label class="live-setting" for="imgShowConfidence">
+            <input class="form-check-input" id="imgShowConfidence" type="checkbox" checked>
+            <span><span class="live-setting-title">Confidence labels</span><span class="live-setting-description">Show confidence % on boxes</span></span>
+          </label>
+          <label class="live-setting" for="imgLandmarks">
+            <input class="form-check-input" id="imgLandmarks" type="checkbox">
+            <span><span class="live-setting-title">Facial landmarks</span><span class="live-setting-description">5-point eye, nose, mouth markers</span></span>
+          </label>
+          <label class="live-setting" for="imgEyes">
+            <input class="form-check-input" id="imgEyes" type="checkbox" checked>
+            <span><span class="live-setting-title">Eye detection</span><span class="live-setting-description">Highlight eyes inside faces</span></span>
+          </label>
+          <label class="live-setting" for="imgSmiles">
+            <input class="form-check-input" id="imgSmiles" type="checkbox">
+            <span><span class="live-setting-title">Smile patterns</span><span class="live-setting-description">Lower-face visual pattern</span></span>
+          </label>
+          <label class="live-setting" for="imgPrivacy">
+            <input class="form-check-input" id="imgPrivacy" type="checkbox">
+            <span><span class="live-setting-title">Privacy blur</span><span class="live-setting-description">Mask detected face regions</span></span>
+          </label>
+          <label class="live-setting" for="imgCrops">
+            <input class="form-check-input" id="imgCrops" type="checkbox" checked>
+            <span><span class="live-setting-title">Face crop previews</span><span class="live-setting-description">Extract preview thumbnails</span></span>
+          </label>
+        </div>
+      </section>
+    </aside>
+
+    <!-- Center Column: Upload, Preview & Comparison -->
+    <div class="workspace-stage-col">
+      <div class="upload-dropzone" id="imageDropzone" tabindex="0" role="button" aria-label="Select or drag and drop an image">
+        <input type="file" id="imageFileInput" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" hidden>
+        <i class="bi bi-cloud-arrow-up fs-2 text-primary d-block mb-1"></i>
+        <p class="fw-semibold mb-1">Drag &amp; drop an image here, or <span class="text-primary text-decoration-underline">browse</span></p>
+        <p class="small text-secondary mb-0">Supports JPG, JPEG, PNG, WEBP · Max 15 MB</p>
+      </div>
+
+      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 d-none" id="imageToolbar">
+        <div class="btn-group btn-group-sm" role="group" aria-label="Comparison mode">
+          <button class="btn btn-outline-primary active" type="button" data-view-mode="slider" id="modeSliderBtn">Before / After</button>
+          <button class="btn btn-outline-primary" type="button" data-view-mode="annotated" id="modeAnnotatedBtn">Annotated</button>
+          <button class="btn btn-outline-primary" type="button" data-view-mode="original" id="modeOriginalBtn">Original</button>
+          <button class="btn btn-outline-primary" type="button" data-view-mode="sidebyside" id="modeSideBtn">Side by Side</button>
+        </div>
+        <div class="btn-group btn-group-sm" role="group" aria-label="Zoom controls">
+          <button class="btn btn-outline-secondary" type="button" id="zoomOutBtn" title="Zoom out"><i class="bi bi-zoom-out"></i></button>
+          <button class="btn btn-outline-secondary" type="button" id="zoomFitBtn">Fit</button>
+          <button class="btn btn-outline-secondary" type="button" id="zoomResetBtn">100%</button>
+          <button class="btn btn-outline-secondary" type="button" id="zoomInBtn" title="Zoom in"><i class="bi bi-zoom-in"></i></button>
+        </div>
+      </div>
+
+      <div class="image-stage-viewport d-none" id="imageViewport">
+        <div class="compare-wrapper" id="compareWrapper">
+          <img id="originalPreviewImg" alt="Uploaded original image preview">
+          <div class="compare-overlay d-none" id="annotatedOverlay">
+            <img id="annotatedPreviewImg" alt="Annotated face detection output">
+          </div>
+          <div class="compare-divider d-none" id="compareDivider"></div>
+        </div>
+        <div class="row g-2 w-100 d-none" id="sideBySideGrid">
+          <div class="col-md-6 text-center">
+            <span class="badge text-bg-secondary mb-1">Original</span>
+            <img class="img-fluid rounded" id="sideOriginalImg" alt="Original image">
+          </div>
+          <div class="col-md-6 text-center">
+            <span class="badge text-bg-primary mb-1">Detected</span>
+            <img class="img-fluid rounded" id="sideAnnotatedImg" alt="Processed image">
+          </div>
+        </div>
+      </div>
+
+      <div class="d-none" id="sliderControlRow">
+        <label class="form-label small text-secondary mb-1" for="compareSlider">Comparison split (<span id="comparePercent">50</span>%)</label>
+        <input class="form-range" id="compareSlider" type="range" min="0" max="100" value="50">
+      </div>
+
+      <div class="live-actions">
+        <button class="btn btn-primary" id="detectFacesBtn" type="button" disabled><i class="bi bi-cpu me-1"></i>Detect Faces</button>
+        <button class="btn btn-outline-secondary" id="replaceImageBtn" type="button" disabled><i class="bi bi-arrow-repeat me-1"></i>Replace</button>
+        <button class="btn btn-outline-secondary" id="clearImageBtn" type="button" disabled><i class="bi bi-x-circle me-1"></i>Reset</button>
+        <a class="btn btn-success d-none" id="downloadImageBtn" download><i class="bi bi-download me-1"></i>Download Image</a>
+        <button class="btn btn-outline-primary d-none" id="saveImageGalleryBtn" type="button"><i class="bi bi-bookmark-plus me-1"></i>Save to Gallery</button>
+        <a class="btn btn-outline-secondary d-none" id="exportImageCsvBtn"><i class="bi bi-filetype-csv me-1"></i>Export CSV</a>
+      </div>
+    </div>
+
+    <!-- Right Column: Telemetry & Per-Face Breakdown -->
+    <aside class="workspace-sidebar">
+      <section class="workspace-panel">
+        <h2 class="h6 fw-bold text-uppercase text-secondary mb-3">Detection Results</h2>
+        <div class="live-metric-grid mb-3">
+          <div class="live-metric">
+            <span class="live-metric-label">Faces detected</span>
+            <strong class="live-metric-value" id="imgFaceCount">0</strong>
+          </div>
+          <div class="live-metric">
+            <span class="live-metric-label">Time</span>
+            <strong class="live-metric-value"><span id="imgProcessMs">0</span><span class="live-metric-unit"> ms</span></strong>
+          </div>
+          <div class="live-metric">
+            <span class="live-metric-label">Eyes</span>
+            <strong class="live-metric-value" id="imgEyeCount">0</strong>
+          </div>
+          <div class="live-metric">
+            <span class="live-metric-label">Smile patterns</span>
+            <strong class="live-metric-value" id="imgSmileCount">0</strong>
+          </div>
+        </div>
+        <div class="small text-secondary border-top pt-2" id="imgMetadataBox">
+          <div><strong>File:</strong> <span id="imgFileName">-</span></div>
+          <div><strong>Resolution:</strong> <span id="imgResolution">-</span></div>
+          <div><strong>Size:</strong> <span id="imgFileSize">-</span></div>
+          <div><strong>Quality:</strong> <span id="imgQualityBadge">-</span></div>
+        </div>
+        <div class="mt-2 small text-warning d-none" id="imgQualityWarnings"></div>
+      </section>
+
+      <section class="workspace-panel">
+        <h2 class="h6 fw-bold text-uppercase text-secondary mb-2">Detected Faces</h2>
+        <div class="small text-secondary" id="faceDetailsList">Upload an image and click Detect Faces.</div>
+        <div class="d-flex flex-wrap gap-2 mt-3" id="faceCropsGrid"></div>
+      </section>
+
+      <div class="live-privacy-note" role="note">
+        <strong><i class="bi bi-shield-check me-1"></i>Temporary Processing</strong>
+        <p class="mb-0 mt-1">Uploaded images are processed privately for your browser session and are not added to your Gallery unless you click <strong>Save to Gallery</strong>.</p>
+      </div>
+    </aside>
+  </section>
+</div>
+<div class="toast-container position-fixed bottom-0 end-0 p-3" id="toastContainer" aria-live="polite"></div>
+{% endblock %}
+{% block scripts %}
+<span id="imageConfig" data-max-bytes="{{ max_image_bytes }}" hidden></span>
+<script src="{% static 'js/image_detection.js' %}" defer></script>
+{% endblock %}

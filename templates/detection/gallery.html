@@ -3,49 +3,87 @@
 {% block content %}
 <div class="d-flex flex-wrap justify-content-between align-items-end gap-3 mb-4">
   <div>
-    <p class="section-eyebrow mb-1">Your browser's saved media</p>
-    <h1 class="h2 mb-1">Gallery</h1>
-    <p class="text-secondary mb-0">Only screenshots and recordings you chose to save appear here.</p>
+    <p class="section-eyebrow mb-1">Private Browser Storage</p>
+    <h1 class="h2 fw-bold mb-1">Gallery</h1>
+    <p class="text-secondary mb-0">Only images, screenshots, and videos you explicitly chose to save appear here.</p>
   </div>
   <a class="btn btn-outline-primary" href="{% url 'detection:history' %}">View session history</a>
 </div>
-<section class="card border-0 shadow-sm mb-4">
-  <div class="card-body">
-    <h2 class="h5">Media retention</h2>
-    <p class="text-secondary">Choose whether saved files expire automatically. Session analytics are not affected.</p>
-    <form method="post" class="row g-2 align-items-end">
-      {% csrf_token %}
-      <div class="col-md-6">
-        <label class="form-label" for="{{ retention_form.media_retention_days.id_for_label }}">Delete saved files after</label>
-        {{ retention_form.media_retention_days }}
-        {% for error in retention_form.media_retention_days.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}
-      </div>
-      <div class="col-auto"><button class="btn btn-outline-primary" type="submit">Save preference</button></div>
-    </form>
-  </div>
-</section>
+
+<div class="row g-3 mb-4">
+  <section class="col-lg-7">
+    <div class="card h-100"><div class="card-body">
+      <h2 class="h6 fw-bold text-uppercase text-secondary mb-3">Filter saved media</h2>
+      <form method="get" class="row g-2 align-items-end">
+        <div class="col-sm-6 col-md-4">
+          <label class="form-label small" for="{{ filter_form.q.id_for_label }}">Search</label>
+          {{ filter_form.q }}
+        </div>
+        <div class="col-sm-6 col-md-3">
+          <label class="form-label small" for="{{ filter_form.source_mode.id_for_label }}">Source</label>
+          {{ filter_form.source_mode }}
+        </div>
+        <div class="col-sm-6 col-md-2">
+          <label class="form-label small" for="{{ filter_form.start_date.id_for_label }}">From</label>
+          {{ filter_form.start_date }}
+        </div>
+        <div class="col-sm-6 col-md-3">
+          <label class="form-label small" for="{{ filter_form.end_date.id_for_label }}">Through</label>
+          {{ filter_form.end_date }}
+        </div>
+        <div class="col-auto mt-2">
+          <button class="btn btn-sm btn-outline-primary" type="submit">Filter</button>
+          <a class="btn btn-sm btn-link" href="{% url 'detection:gallery' %}">Clear</a>
+        </div>
+      </form>
+    </div></div>
+  </section>
+  <section class="col-lg-5">
+    <div class="card h-100"><div class="card-body">
+      <h2 class="h6 fw-bold text-uppercase text-secondary mb-2">Media retention</h2>
+      <p class="text-secondary small">Choose whether saved files expire automatically. Session analytics are retained.</p>
+      <form method="post" class="row g-2 align-items-end">
+        {% csrf_token %}
+        <div class="col-8">
+          <label class="form-label small" for="{{ retention_form.media_retention_days.id_for_label }}">Delete saved files after</label>
+          {{ retention_form.media_retention_days }}
+          {% for error in retention_form.media_retention_days.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}
+        </div>
+        <div class="col-4"><button class="btn btn-sm btn-outline-primary w-100" type="submit">Save</button></div>
+      </form>
+    </div></div>
+  </section>
+</div>
+
 <section class="mb-5" aria-labelledby="gallery-screenshots">
-  <h2 class="h4 mb-3" id="gallery-screenshots">Screenshots</h2>
+  <h2 class="h4 fw-bold mb-3" id="gallery-screenshots">Saved Images &amp; Screenshots</h2>
   <div class="row g-3">
     {% for screenshot in screenshots %}
       <div class="col-6 col-md-4 col-xl-3">
         <article class="card h-100">
           <a href="{% url 'detection:screenshot_file' screenshot.pk %}" target="_blank" rel="noopener">
-            <img class="gallery-image card-img-top" src="{% url 'detection:screenshot_file' screenshot.pk %}" alt="Saved detection screenshot">
+            <img class="gallery-image card-img-top" src="{% url 'detection:screenshot_file' screenshot.pk %}" alt="Saved detection image">
           </a>
           <div class="card-body">
-            <p class="small text-secondary">{{ screenshot.created_at|date:"M j, Y H:i" }}</p>
+            <div class="d-flex justify-content-between align-items-center mb-1">
+              <span class="badge text-bg-primary">{{ screenshot.get_source_mode_display }}</span>
+              {% if screenshot.faces_detected %}<span class="small text-secondary">{{ screenshot.faces_detected }} face(s)</span>{% endif %}
+            </div>
+            {% if screenshot.title %}<p class="small fw-semibold text-truncate mb-1" title="{{ screenshot.title }}">{{ screenshot.title }}</p>{% endif %}
+            <p class="small text-secondary mb-2">{{ screenshot.created_at|date:"M j, Y H:i" }}</p>
             <div class="d-flex justify-content-between align-items-center">
-              <a href="{% url 'detection:screenshot_file' screenshot.pk %}" download>Download</a>
+              <a class="small" href="{% url 'detection:screenshot_file' screenshot.pk %}" download>Download</a>
               <form method="post" action="{% url 'detection:delete_screenshot' screenshot.pk %}">
-                {% csrf_token %}<button class="btn btn-link btn-sm text-danger p-0" type="submit">Delete</button>
+                {% csrf_token %}
+                <input type="hidden" name="next" value="gallery">
+                <button class="btn btn-link btn-sm text-danger p-0" type="submit">Delete</button>
               </form>
             </div>
           </div>
         </article>
       </div>
     {% empty %}
-      <div class="col"><p class="text-secondary">No screenshots saved in this browser yet.</p></div>
+      <div class="col"><p class="text-secondary">No saved images or screenshots in this browser yet.</p></div>
     {% endfor %}
   </div>
   {% if screenshots_page.paginator.num_pages > 1 %}
@@ -62,8 +100,9 @@
     </nav>
   {% endif %}
 </section>
+
 <section aria-labelledby="gallery-recordings">
-  <h2 class="h4 mb-3" id="gallery-recordings">Recordings</h2>
+  <h2 class="h4 fw-bold mb-3" id="gallery-recordings">Saved Videos &amp; Recordings</h2>
   <div class="row g-3">
     {% for recording in recordings %}
       <div class="col-lg-6">
@@ -71,11 +110,16 @@
           <div class="card-body">
             <video class="w-100 gallery-video" controls preload="metadata" src="{% url 'detection:recording_file' recording.pk %}"></video>
             <div class="d-flex justify-content-between align-items-center mt-3">
-              <span class="small text-secondary">{{ recording.created_at|date:"M j, Y H:i" }} · {{ recording.duration_seconds }} sec</span>
+              <div>
+                <span class="badge text-bg-success me-1">{{ recording.get_source_mode_display }}</span>
+                <span class="small text-secondary">{{ recording.title|default:"Saved video" }} · {{ recording.created_at|date:"M j, Y H:i" }} · {{ recording.duration_seconds }}s</span>
+              </div>
               <div class="d-flex gap-3">
-                <a href="{% url 'detection:recording_file' recording.pk %}" download>Download</a>
+                <a class="small" href="{% url 'detection:recording_file' recording.pk %}" download>Download</a>
                 <form method="post" action="{% url 'detection:delete_recording' recording.pk %}">
-                  {% csrf_token %}<button class="btn btn-link btn-sm text-danger p-0" type="submit">Delete</button>
+                  {% csrf_token %}
+                  <input type="hidden" name="next" value="gallery">
+                  <button class="btn btn-link btn-sm text-danger p-0" type="submit">Delete</button>
                 </form>
               </div>
             </div>
@@ -83,7 +127,7 @@
         </article>
       </div>
     {% empty %}
-      <div class="col"><p class="text-secondary">No recordings saved in this browser yet.</p></div>
+      <div class="col"><p class="text-secondary">No saved videos or recordings in this browser yet.</p></div>
     {% endfor %}
   </div>
   {% if recordings_page.paginator.num_pages > 1 %}

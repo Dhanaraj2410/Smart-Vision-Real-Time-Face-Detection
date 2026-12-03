@@ -1,25 +1,52 @@
 {% extends "base.html" %}
 {% block title %}Session details · Smart Vision{% endblock %}
 {% block content %}
-<div class="d-flex justify-content-between align-items-center mb-4">
-  <div><h1 class="h2">Detection session</h1><p class="text-secondary mb-0">{{ session.started_at|date:"M j, Y H:i:s" }}</p></div>
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+  <div>
+    <p class="section-eyebrow mb-1">{{ session.get_mode_display }} · <span class="font-mono">{{ session.model_name }}</span></p>
+    <h1 class="h2 fw-bold mb-1">Detection session</h1>
+    <p class="text-secondary mb-0">{{ session.started_at|date:"M j, Y H:i:s" }}</p>
+  </div>
   <div class="d-flex gap-2">
     <a class="btn btn-outline-primary" href="{% url 'detection:export_session_csv' session.session_id %}">Export CSV</a>
     <a class="btn btn-outline-secondary" href="{% url 'detection:history' %}">Back to history</a>
   </div>
 </div>
+
 <div class="row g-3">
-  <div class="col-md-4"><div class="card"><div class="card-body"><div class="metric-value">{{ session.total_frames }}</div><div>Frames processed</div></div></div></div>
-  <div class="col-md-4"><div class="card"><div class="card-body"><div class="metric-value">{{ session.total_face_detections }}</div><div>Face detections</div></div></div></div>
-  <div class="col-md-4"><div class="card"><div class="card-body"><div class="metric-value">{{ session.average_fps|floatformat:1 }}</div><div>Average FPS</div></div></div></div>
+  <div class="col-6 col-md-4"><div class="card"><div class="card-body"><div class="metric-value">{{ session.total_frames }}</div><div class="text-secondary small">Frames processed</div></div></div></div>
+  <div class="col-6 col-md-4"><div class="card"><div class="card-body"><div class="metric-value">{{ session.total_face_detections }}</div><div class="text-secondary small">Face detections</div></div></div></div>
+  <div class="col-6 col-md-4"><div class="card"><div class="card-body"><div class="metric-value">{{ session.average_fps|floatformat:1 }}</div><div class="text-secondary small">Average FPS</div></div></div></div>
+  <div class="col-6 col-md-4"><div class="card"><div class="card-body"><div class="metric-value">{{ session.max_faces }}</div><div class="text-secondary small">Maximum faces in one frame</div></div></div></div>
+  <div class="col-6 col-md-4"><div class="card"><div class="card-body"><div class="metric-value">{{ session.eye_detection_frames }}</div><div class="text-secondary small">Frames with eye detections</div></div></div></div>
+  <div class="col-6 col-md-4"><div class="card"><div class="card-body"><div class="metric-value">{{ session.smile_detection_frames }}</div><div class="text-secondary small">Frames with smile-pattern detections</div></div></div></div>
 </div>
-<div class="row g-3 mt-1">
-  <div class="col-md-4"><div class="card"><div class="card-body"><div class="metric-value">{{ session.max_faces }}</div><div>Maximum faces in one frame</div></div></div></div>
-  <div class="col-md-4"><div class="card"><div class="card-body"><div class="metric-value">{{ session.eye_detection_frames }}</div><div>Frames with eye detections</div></div></div></div>
-  <div class="col-md-4"><div class="card"><div class="card-body"><div class="metric-value">{{ session.smile_detection_frames }}</div><div>Frames with smile-pattern detections</div></div></div></div>
-</div>
+
+{% if image_record %}
 <section class="card mt-4">
-  <div class="card-header bg-white"><h2 class="h5 mb-0">Saved screenshots</h2></div>
+  <div class="card-header bg-white"><h2 class="h5 mb-0">Image metadata</h2></div>
+  <div class="card-body row g-2 small">
+    <div class="col-md-4"><strong>Filename:</strong> {{ image_record.original_filename }}</div>
+    <div class="col-md-4"><strong>Resolution:</strong> {{ image_record.width }} × {{ image_record.height }} ({{ image_record.image_format }})</div>
+    <div class="col-md-4"><strong>Processing time:</strong> {{ image_record.processing_time_ms|floatformat:1 }} ms</div>
+  </div>
+</section>
+{% endif %}
+
+{% if video_job %}
+<section class="card mt-4">
+  <div class="card-header bg-white"><h2 class="h5 mb-0">Video job metadata</h2></div>
+  <div class="card-body row g-2 small">
+    <div class="col-md-3"><strong>Filename:</strong> {{ video_job.original_filename }}</div>
+    <div class="col-md-3"><strong>Resolution:</strong> {{ video_job.width }} × {{ video_job.height }}</div>
+    <div class="col-md-3"><strong>Duration:</strong> {{ video_job.duration_seconds|floatformat:1 }}s</div>
+    <div class="col-md-3"><strong>Job Status:</strong> {{ video_job.get_status_display }}</div>
+  </div>
+</section>
+{% endif %}
+
+<section class="card mt-4">
+  <div class="card-header bg-white"><h2 class="h5 mb-0">Saved images &amp; screenshots</h2></div>
   <div class="card-body d-flex flex-wrap gap-3">
     {% for screenshot in screenshots %}
       <div>
@@ -33,13 +60,14 @@
     {% empty %}<p class="text-secondary mb-0">No screenshots saved for this session.</p>{% endfor %}
   </div>
 </section>
+
 <section class="card mt-4">
-  <div class="card-header bg-white"><h2 class="h5 mb-0">Saved recordings</h2></div>
+  <div class="card-header bg-white"><h2 class="h5 mb-0">Saved videos &amp; recordings</h2></div>
   <div class="card-body">
     {% for recording in recordings %}
       <div class="recording-item mb-4">
-        <video class="w-100" controls preload="metadata" src="{% url 'detection:recording_file' recording.pk %}"></video>
-        <div class="d-flex justify-content-between align-items-center">
+        <video class="w-100 gallery-video" controls preload="metadata" src="{% url 'detection:recording_file' recording.pk %}"></video>
+        <div class="d-flex justify-content-between align-items-center mt-2">
           <span>{{ recording.created_at|date:"M j, Y H:i" }} · {{ recording.duration_seconds }}s</span>
           <form method="post" action="{% url 'detection:delete_recording' recording.pk %}" onsubmit="return confirm('Delete this recording?');">
             {% csrf_token %}<button class="btn btn-link btn-sm text-danger" type="submit">Delete recording</button>
@@ -49,6 +77,30 @@
     {% empty %}<p class="text-secondary mb-0">No recordings saved for this session.</p>{% endfor %}
   </div>
 </section>
+
+{% if detection_results %}
+<section class="card mt-4">
+  <div class="card-header bg-white"><h2 class="h5 mb-0">Detected face coordinates</h2></div>
+  <div class="table-responsive">
+    <table class="table mb-0">
+      <thead><tr><th>Frame</th><th>Track ID</th><th>Box (x, y, w, h)</th><th>Confidence</th><th>Eyes</th><th>Smiles</th></tr></thead>
+      <tbody>
+      {% for item in detection_results %}
+        <tr>
+          <td>{{ item.frame_index }}</td>
+          <td>{{ item.track_id }}</td>
+          <td class="font-mono small">({{ item.bbox_x }}, {{ item.bbox_y }}, {{ item.bbox_w }}, {{ item.bbox_h }})</td>
+          <td>{% if item.confidence is not None %}{{ item.confidence|floatformat:2 }}{% else %}N/A{% endif %}</td>
+          <td>{{ item.eye_count }}</td>
+          <td>{{ item.smile_count }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+
 <section class="card mt-4">
   <div class="card-header bg-white"><h2 class="h5 mb-0">Detection samples</h2></div>
   <div class="table-responsive">
@@ -72,6 +124,7 @@
     </ul>
   </nav>
 {% endif %}
+
 {% if session.status != "active" %}
   <form class="mt-4" method="post" action="{% url 'detection:delete_session' session.session_id %}" onsubmit="return confirm('Delete this session and all its saved files? This cannot be undone.');">
     {% csrf_token %}<button class="btn btn-outline-danger" type="submit">Delete this session</button>

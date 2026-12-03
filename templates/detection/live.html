@@ -1,54 +1,139 @@
 {% extends "base.html" %}
 {% load static %}
-{% block title %}Live detection · Smart Vision{% endblock %}
+{% block title %}Live Camera Detection · Smart Vision{% endblock %}
 {% block content %}
 <div class="live-page">
   <header class="live-page-header">
     <div>
-      <p class="section-eyebrow mb-2">Smart Vision / Real-time analysis</p>
-      <h1 class="h2 mb-2">Live detection</h1>
-      <p class="live-page-lede mb-0">Private, browser-based face and feature detection. Your camera starts only when you choose.</p>
+      <p class="section-eyebrow mb-1">Smart Vision / Live Camera Workspace</p>
+      <h1 class="h2 mb-1">Live Camera Detection</h1>
+      <p class="live-page-lede mb-0">Stream your browser webcam over WebRTC for real-time face detection, tracking IDs, privacy blur, and instant captures.</p>
     </div>
     <span class="live-status live-status-secondary" id="connectionStatus" role="status" aria-live="polite">Camera stopped</span>
   </header>
 
   {% if ice_error %}<div class="alert alert-danger" role="alert">{{ ice_error }}</div>{% endif %}
 
-  <section class="live-workspace" aria-label="Live detection workspace">
-    <div class="live-video-column">
-      <div class="live-section-heading">
-        <div>
-          <h2 class="h5 mb-1">Processed camera feed</h2>
-          <p class="text-secondary small mb-0">Video is analyzed on this server and returned to your browser.</p>
+  <section class="vision-workspace" aria-label="Live detection workspace">
+    <!-- Left Column: Tool Controls -->
+    <aside class="workspace-sidebar">
+      <section class="workspace-panel" aria-labelledby="settingsHeading">
+        <h2 class="h6 fw-bold text-uppercase text-secondary mb-3" id="settingsHeading">Detection Controls</h2>
+        <div class="mb-3">
+          <label class="form-label small fw-semibold" for="cameraResolution">Camera resolution</label>
+          <select class="form-select form-select-sm" id="cameraResolution">
+            <option value="640x480" selected>640 × 480 (Balanced)</option>
+            <option value="1280x720">1280 × 720 (HD)</option>
+            <option value="320x240">320 × 240 (Low bandwidth)</option>
+          </select>
         </div>
-        <span class="live-processing-label">Server-side detection</span>
+        <div class="mb-3">
+          <label class="form-label small fw-semibold" for="modelSelect">Detection model</label>
+          <select class="form-select form-select-sm" id="modelSelect">
+            <option value="yunet" selected>OpenCV YuNet (ONNX)</option>
+            <option value="haar">OpenCV Haar Cascade</option>
+          </select>
+        </div>
+        <div class="mb-3">
+          <div class="d-flex justify-content-between small fw-semibold mb-1">
+            <label for="confidenceThreshold">Confidence threshold</label>
+            <span class="font-mono" id="confidenceValue">0.60</span>
+          </div>
+          <input class="form-range" id="confidenceThreshold" type="range" min="0.25" max="0.95" step="0.05" value="0.60">
+        </div>
+        <div class="mb-3">
+          <div class="d-flex justify-content-between small fw-semibold mb-1">
+            <label for="minFaceSize">Min face size (px)</label>
+            <span class="font-mono" id="minFaceSizeValue">40</span>
+          </div>
+          <input class="form-range" id="minFaceSize" type="range" min="20" max="150" step="5" value="40">
+        </div>
+        <div class="row g-2 mb-3">
+          <div class="col-6">
+            <label class="form-label small fw-semibold" for="boxColor">Box color</label>
+            <select class="form-select form-select-sm" id="boxColor">
+              {% for preset in box_color_presets %}
+                <option value="{{ preset.key }}">{{ preset.label }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="col-6">
+            <label class="form-label small fw-semibold" for="blurMode">Blur style</label>
+            <select class="form-select form-select-sm" id="blurMode">
+              <option value="pixelate" selected>Pixelate</option>
+              <option value="gaussian">Gaussian Blur</option>
+            </select>
+          </div>
+        </div>
+        <div class="live-settings">
+          <label class="live-setting" for="facesEnabled">
+            <input class="form-check-input" id="facesEnabled" type="checkbox" checked>
+            <span><span class="live-setting-title">Face detection</span><span class="live-setting-description">Bounding boxes &amp; temporary IDs</span></span>
+          </label>
+          <label class="live-setting" for="showConfidence">
+            <input class="form-check-input" id="showConfidence" type="checkbox" checked>
+            <span><span class="live-setting-title">Confidence scores</span><span class="live-setting-description">Display detection score (YuNet)</span></span>
+          </label>
+          <label class="live-setting" for="landmarksEnabled">
+            <input class="form-check-input" id="landmarksEnabled" type="checkbox">
+            <span><span class="live-setting-title">Facial landmarks</span><span class="live-setting-description">5-point eye, nose, mouth markers</span></span>
+          </label>
+          <label class="live-setting" for="eyesEnabled">
+            <input class="form-check-input" id="eyesEnabled" type="checkbox" checked>
+            <span><span class="live-setting-title">Eye detection</span><span class="live-setting-description">Detect visible eye regions</span></span>
+          </label>
+          <label class="live-setting" for="smilesEnabled">
+            <input class="form-check-input" id="smilesEnabled" type="checkbox" checked>
+            <span><span class="live-setting-title">Smile patterns</span><span class="live-setting-description">Visual lower-face patterns</span></span>
+          </label>
+          <label class="live-setting" for="privacyEnabled">
+            <input class="form-check-input" id="privacyEnabled" type="checkbox">
+            <span><span class="live-setting-title">Privacy blur</span><span class="live-setting-description">Mask detected face regions</span></span>
+          </label>
+        </div>
+      </section>
+    </aside>
+
+    <!-- Center Column: Preview & Action Buttons -->
+    <div class="workspace-stage-col">
+      <div class="d-flex justify-content-between align-items-center">
+        <div>
+          <h2 class="h6 fw-bold mb-0">Processed Camera Feed</h2>
+          <p class="text-secondary small mb-0">Captured via browser <code>getUserMedia()</code> and analyzed via WebRTC ASGI.</p>
+        </div>
+        <span class="badge text-bg-primary font-mono" id="activeModelBadge">yunet</span>
       </div>
-      <div class="video-stage live-video-stage">
+      <div class="video-stage">
         <video id="processedVideo" autoplay playsinline muted aria-label="Processed live camera video"></video>
         <canvas id="captureCanvas" class="d-none"></canvas>
-        <div class="video-placeholder" id="videoPlaceholder">Start camera to begin a private detection session.</div>
+        <div class="video-placeholder" id="videoPlaceholder">
+          <i class="bi bi-camera-video fs-1 d-block mb-2 opacity-75"></i>
+          Click <strong>Start camera</strong> to begin a private live detection session.
+        </div>
       </div>
       <div class="live-actions" aria-label="Camera actions">
-        <button class="btn btn-primary live-start-button" id="startCamera" type="button" {% if ice_error %}disabled{% endif %}>Start camera</button>
-        <button class="btn btn-outline-secondary" id="stopCamera" type="button" disabled>Stop camera</button>
-        <button class="btn btn-outline-secondary" id="pauseDetection" type="button" disabled>Pause</button>
-        <button class="btn btn-outline-primary" id="takeScreenshot" type="button" disabled>Screenshot</button>
-        <button class="btn btn-outline-danger" id="toggleRecording" type="button" disabled>Start recording</button>
+        <button class="btn btn-primary" id="startCamera" type="button" {% if ice_error %}disabled{% endif %}><i class="bi bi-play-fill me-1"></i>Start camera</button>
+        <button class="btn btn-outline-secondary" id="stopCamera" type="button" disabled><i class="bi bi-stop-fill me-1"></i>Stop camera</button>
+        <button class="btn btn-outline-secondary" id="pauseDetection" type="button" disabled><i class="bi bi-pause-fill me-1"></i>Pause</button>
+        <button class="btn btn-outline-primary" id="takeScreenshot" type="button" disabled><i class="bi bi-camera me-1"></i>Capture screenshot</button>
+        <button class="btn btn-outline-danger" id="toggleRecording" type="button" disabled><i class="bi bi-record-circle me-1"></i>Start recording</button>
+        <a class="btn btn-outline-success d-none" id="downloadScreenshotLink" download="smart-vision-screenshot.jpg"><i class="bi bi-download me-1"></i>Download screenshot</a>
+        <a class="btn btn-outline-success d-none" id="downloadRecordingLink" download="smart-vision-recording.webm"><i class="bi bi-download me-1"></i>Download recording</a>
       </div>
     </div>
 
-    <aside class="live-sidebar">
-      <section class="live-panel" aria-labelledby="metricsHeading">
-        <div class="live-section-heading">
-          <div>
-            <h2 class="h5 mb-1" id="metricsHeading">Live metrics</h2>
-            <p class="text-secondary small mb-0">Latest frame and session totals</p>
-          </div>
-        </div>
+    <!-- Right Column: Telemetry & Privacy -->
+    <aside class="workspace-sidebar">
+      <section class="workspace-panel" aria-labelledby="metricsHeading">
+        <h2 class="h6 fw-bold text-uppercase text-secondary mb-3" id="metricsHeading">Live Telemetry</h2>
         <div class="live-metric-grid">
           <div class="live-metric">
             <span class="live-metric-label">Faces</span>
             <strong class="live-metric-value" id="faceCount" aria-live="polite" aria-atomic="true">0</strong>
+          </div>
+          <div class="live-metric">
+            <span class="live-metric-label">FPS</span>
+            <strong class="live-metric-value"><span id="fpsValue" aria-live="polite" aria-atomic="true">0.0</span></strong>
           </div>
           <div class="live-metric">
             <span class="live-metric-label">Eyes</span>
@@ -63,42 +148,19 @@
             <strong class="live-metric-value" id="peakFaceCount" aria-live="polite" aria-atomic="true">0</strong>
           </div>
           <div class="live-metric">
-            <span class="live-metric-label">Frames processed</span>
+            <span class="live-metric-label">Frames</span>
             <strong class="live-metric-value" id="framesProcessed" aria-live="polite" aria-atomic="true">0</strong>
           </div>
-          <div class="live-metric">
-            <span class="live-metric-label">Processing rate</span>
-            <strong class="live-metric-value"><span id="fpsValue" aria-live="polite" aria-atomic="true">0.0</span><span class="live-metric-unit"> FPS</span></strong>
-          </div>
         </div>
-        <p class="live-metric-hint mb-0">Counts can return to zero when features are out of frame, obscured, or not detected. Smile patterns are not an emotion measurement.</p>
-      </section>
-
-      <section class="live-panel" aria-labelledby="settingsHeading">
-        <h2 class="h5 mb-3" id="settingsHeading">Detection settings</h2>
-        <div class="live-settings">
-          <label class="live-setting" for="facesEnabled">
-            <input class="form-check-input" id="facesEnabled" type="checkbox" checked>
-            <span><span class="live-setting-title">Face detection</span><span class="live-setting-description">Locate faces and temporary tracking IDs</span></span>
-          </label>
-          <label class="live-setting" for="eyesEnabled">
-            <input class="form-check-input" id="eyesEnabled" type="checkbox" checked>
-            <span><span class="live-setting-title">Eye detection</span><span class="live-setting-description">Detect visible eyes within each face</span></span>
-          </label>
-          <label class="live-setting" for="smilesEnabled">
-            <input class="form-check-input" id="smilesEnabled" type="checkbox" checked>
-            <span><span class="live-setting-title">Smile detection</span><span class="live-setting-description">Find visible smile-like patterns</span></span>
-          </label>
-          <label class="live-setting" for="privacyEnabled">
-            <input class="form-check-input" id="privacyEnabled" type="checkbox">
-            <span><span class="live-setting-title">Privacy blur</span><span class="live-setting-description">Pixelate detected face regions</span></span>
-          </label>
+        <div class="mt-2 small text-secondary d-flex justify-content-between">
+          <span>Frame latency</span>
+          <span class="font-mono"><span id="latencyValue">0.0</span> ms</span>
         </div>
       </section>
 
       <div class="live-privacy-note" role="note">
-        <strong>Your privacy</strong>
-        <p class="mb-0">Camera access requires your permission. Video is streamed only while a session is active. Screenshots and recordings are saved to your private gallery only when you choose those controls.</p>
+        <strong><i class="bi bi-shield-lock me-1"></i>Privacy Notice</strong>
+        <p class="mb-0 mt-1">Camera permission is requested by your browser. Live footage is never saved automatically. Screenshots and recordings are only captured and stored when you click those buttons.</p>
       </div>
     </aside>
   </section>

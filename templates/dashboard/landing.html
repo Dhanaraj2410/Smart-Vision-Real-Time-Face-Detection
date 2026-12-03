@@ -1,22 +1,22 @@
 {% extends "base.html" %}
-{% block title %}Smart Vision | Browser-based face detection{% endblock %}
+{% block title %}Smart Vision · Advanced Computer Vision Platform{% endblock %}
 {% block content %}
 <section class="landing-hero rounded-4 p-4 p-lg-5 mb-5">
   <div class="row align-items-center g-4">
     <div class="col-lg-7">
-      <span class="badge rounded-pill text-bg-primary mb-3">Private by design · No account required</span>
-      <h1 class="display-4 fw-bold mb-3">See computer vision in action.</h1>
-      <p class="lead text-secondary mb-4">
-        Explore real-time face, eye, and smile-pattern detection using your browser camera.
-        Video is streamed for processing only while a session is active. Session analytics are stored for this browser, but video is not saved unless you choose to record it.
+      <span class="hero-badge mb-3"><i class="bi bi-shield-check"></i> Private by design · No sign-up required</span>
+      <h1 class="display-5 fw-bold mb-3">Intelligent face detection for live camera, images, and video.</h1>
+      <p class="lead mb-4">
+        Powered by OpenCV YuNet neural face detection with Haar Cascade fallback, temporary multi-face tracking, configurable privacy blur, and real-time analytics—directly in your browser without creating an account.
       </p>
       <div class="d-flex flex-wrap gap-2">
-        <a class="btn btn-primary btn-lg" href="{% url 'detection:live' %}">Start Detection</a>
-        <a class="btn btn-outline-secondary btn-lg" href="{% url 'dashboard:about' %}">How it works</a>
+        <a class="btn btn-accent btn-lg" href="{% url 'detection:live' %}"><i class="bi bi-camera-video me-2"></i>Start Live Camera</a>
+        <a class="btn btn-outline-light btn-lg" href="{% url 'detection:image' %}"><i class="bi bi-image me-2"></i>Upload Image</a>
+        <a class="btn btn-outline-info btn-lg" href="{% url 'detection:video' %}"><i class="bi bi-film me-2"></i>Upload Video</a>
       </div>
     </div>
     <div class="col-lg-5">
-      <div class="feature-preview rounded-4 p-4 text-center">
+      <div class="feature-preview p-4 text-center">
         <div class="camera-frame mx-auto mb-3" aria-hidden="true">
           <div class="camera-face"></div>
           <span class="camera-corner top-left"></span>
@@ -24,45 +24,90 @@
           <span class="camera-corner bottom-left"></span>
           <span class="camera-corner bottom-right"></span>
         </div>
-        <p class="mb-1 fw-semibold">Your camera. Your choice.</p>
-        <p class="small text-secondary mb-0">Nothing is recorded unless you request it.</p>
+        <p class="mb-1 fw-semibold">Real-Time &amp; Batch Vision Pipeline</p>
+        <p class="small text-secondary mb-0">Live WebRTC streaming, instant image inspection, and asynchronous video annotation. Files are never saved unless you choose to save them.</p>
       </div>
+    </div>
+  </div>
+</section>
+
+<section class="mb-5" aria-labelledby="modes-heading">
+  <div class="mb-3">
+    <p class="section-eyebrow mb-1">Detection Modes</p>
+    <h2 class="h3 fw-bold" id="modes-heading">Choose your computer vision workspace</h2>
+  </div>
+  <div class="row g-4">
+    <div class="col-lg-4">
+      <article class="mode-card h-100 p-4 d-flex flex-column justify-content-between">
+        <div>
+          <div class="mode-icon mode-icon-live mb-3"><i class="bi bi-camera-video"></i></div>
+          <h3 class="h5 fw-bold">Live Camera Detection</h3>
+          <p class="text-secondary mb-3">
+            Stream your browser webcam over WebRTC for real-time face bounding boxes, confidence scores, temporary tracking IDs, FPS telemetry, privacy blur, screenshots, and video recording.
+          </p>
+        </div>
+        <a class="btn btn-primary w-100" href="{% url 'detection:live' %}">Start Live Camera</a>
+      </article>
+    </div>
+    <div class="col-lg-4">
+      <article class="mode-card h-100 p-4 d-flex flex-column justify-content-between">
+        <div>
+          <div class="mode-icon mode-icon-image mb-3"><i class="bi bi-image"></i></div>
+          <h3 class="h5 fw-bold">Image Face Detection</h3>
+          <p class="text-secondary mb-3">
+            Upload JPG, PNG, or WEBP images to detect multiple faces with confidence scores, facial landmarks, quality diagnostics, interactive before/after comparison, zoom controls, and instant downloads.
+          </p>
+        </div>
+        <a class="btn btn-outline-primary w-100" href="{% url 'detection:image' %}">Upload Image</a>
+      </article>
+    </div>
+    <div class="col-lg-4">
+      <article class="mode-card h-100 p-4 d-flex flex-column justify-content-between">
+        <div>
+          <div class="mode-icon mode-icon-video mb-3"><i class="bi bi-film"></i></div>
+          <h3 class="h5 fw-bold">Video Face Detection</h3>
+          <p class="text-secondary mb-3">
+            Process MP4, AVI, MOV, and WEBM clips frame-by-frame in the background with persistent tracking IDs, pause/resume/cancel controls, live progress tracking, and downloadable annotated MP4 output.
+          </p>
+        </div>
+        <a class="btn btn-outline-success w-100" href="{% url 'detection:video' %}">Upload Video</a>
+      </article>
     </div>
   </div>
 </section>
 
 <section class="mb-5" aria-labelledby="features-heading">
   <div class="mb-3">
-    <p class="section-eyebrow mb-1">Explore the features</p>
-    <h2 class="h3 fw-bold" id="features-heading">A clear view of visual detection</h2>
+    <p class="section-eyebrow mb-1">Capabilities</p>
+    <h2 class="h3 fw-bold" id="features-heading">Key platform features</h2>
   </div>
   <div class="row g-3">
     <div class="col-md-4">
-      <article class="card feature-card h-100 border-0 shadow-sm">
-        <div class="card-body p-4">
+      <div class="card feature-card h-100 p-3">
+        <div class="card-body">
           <span class="feature-number">01</span>
-          <h3 class="h5 mt-3">Face detection</h3>
-          <p class="text-secondary mb-0">Locate faces in the live video and track them with temporary session IDs.</p>
+          <h3 class="h6 fw-bold mt-3">Modern YuNet + Haar Engine</h3>
+          <p class="text-secondary small mb-0">Modular neural YuNet detector with confidence thresholds, 5-point landmarks, and automatic Haar Cascade fallback.</p>
         </div>
-      </article>
+      </div>
     </div>
     <div class="col-md-4">
-      <article class="card feature-card h-100 border-0 shadow-sm">
-        <div class="card-body p-4">
+      <div class="card feature-card h-100 p-3">
+        <div class="card-body">
           <span class="feature-number">02</span>
-          <h3 class="h5 mt-3">Eye detection</h3>
-          <p class="text-secondary mb-0">Optionally highlight eye regions within detected faces.</p>
+          <h3 class="h6 fw-bold mt-3">Privacy Blur &amp; Pixelation</h3>
+          <p class="text-secondary small mb-0">Anonymize detected faces on the fly with pixelation or Gaussian blur across live streams, images, and videos.</p>
         </div>
-      </article>
+      </div>
     </div>
     <div class="col-md-4">
-      <article class="card feature-card h-100 border-0 shadow-sm">
-        <div class="card-body p-4">
+      <div class="card feature-card h-100 p-3">
+        <div class="card-body">
           <span class="feature-number">03</span>
-          <h3 class="h5 mt-3">Smile patterns</h3>
-          <p class="text-secondary mb-0">Explore visual smile-pattern detection; it does not infer a person's emotions.</p>
+          <h3 class="h6 fw-bold mt-3">Analytics &amp; CSV Export</h3>
+          <p class="text-secondary small mb-0">Inspect session trends with Chart.js, compare runs, and export structured detection metrics to CSV.</p>
         </div>
-      </article>
+      </div>
     </div>
   </div>
 </section>
@@ -70,19 +115,24 @@
 <section class="mb-5" aria-labelledby="steps-heading">
   <div class="mb-3">
     <p class="section-eyebrow mb-1">How it works</p>
-    <h2 class="h3 fw-bold" id="steps-heading">Start in three simple steps</h2>
+    <h2 class="h3 fw-bold" id="steps-heading">From input to annotated insights in three steps</h2>
   </div>
   <div class="row g-3">
-    <div class="col-md-4"><div class="step-card h-100"><span>1</span><h3 class="h6 mt-3">Open Live Detection</h3><p class="text-secondary mb-0">No registration or sign-in is needed.</p></div></div>
-    <div class="col-md-4"><div class="step-card h-100"><span>2</span><h3 class="h6 mt-3">Allow camera access</h3><p class="text-secondary mb-0">Your browser asks for permission before the camera starts.</p></div></div>
-    <div class="col-md-4"><div class="step-card h-100"><span>3</span><h3 class="h6 mt-3">Explore the controls</h3><p class="text-secondary mb-0">Pause, adjust detections, or stop the camera whenever you like.</p></div></div>
+    <div class="col-md-4"><div class="step-card h-100"><span>1</span><h3 class="h6 fw-bold mt-3">Pick a mode</h3><p class="text-secondary small mb-0">Launch your browser camera, drop an image, or queue a video clip without signing up.</p></div></div>
+    <div class="col-md-4"><div class="step-card h-100"><span>2</span><h3 class="h6 fw-bold mt-3">Tune detection controls</h3><p class="text-secondary small mb-0">Adjust confidence threshold, minimum face size, bounding box color, landmarks, eye/smile overlays, and privacy blur.</p></div></div>
+    <div class="col-md-4"><div class="step-card h-100"><span>3</span><h3 class="h6 fw-bold mt-3">Review &amp; download</h3><p class="text-secondary small mb-0">Download annotated media or CSV reports immediately, or optionally save results to your private browser gallery.</p></div></div>
   </div>
 </section>
 
 <section class="stack-strip rounded-4 p-4" aria-labelledby="stack-heading">
   <div class="row align-items-center g-3">
-    <div class="col-lg-4"><h2 class="h5 fw-bold mb-1" id="stack-heading">Built with proven tools</h2><p class="text-secondary mb-0">Python · Django · OpenCV · WebRTC</p></div>
-    <div class="col-lg-8 text-lg-end"><a href="{% url 'dashboard:about' %}" class="btn btn-outline-primary">Discover the technology</a></div>
+    <div class="col-lg-8">
+      <h2 class="h5 fw-bold mb-1" id="stack-heading">Production-Ready Technology Stack</h2>
+      <p class="text-secondary mb-0">Python · Django 5 ASGI · OpenCV YuNet &amp; Haar · aiortc WebRTC · Celery &amp; Redis · MySQL · Bootstrap 5 · Chart.js</p>
+    </div>
+    <div class="col-lg-4 text-lg-end">
+      <a href="{% url 'dashboard:about' %}" class="btn btn-outline-primary">Architecture &amp; Model Docs</a>
+    </div>
   </div>
 </section>
 {% endblock %}

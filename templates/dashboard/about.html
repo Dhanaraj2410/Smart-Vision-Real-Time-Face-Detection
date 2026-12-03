@@ -1,46 +1,52 @@
 {% extends "base.html" %}
-{% block title %}About Smart Vision{% endblock %}
+{% block title %}About &amp; Architecture · Smart Vision{% endblock %}
 {% block content %}
 <header class="mb-5">
-  <p class="section-eyebrow mb-1">About the project</p>
-  <h1 class="display-5 fw-bold">Computer vision, made approachable.</h1>
+  <p class="section-eyebrow mb-1">Platform Architecture</p>
+  <h1 class="display-6 fw-bold">Modern Computer Vision, Built for Privacy &amp; Speed.</h1>
   <p class="lead text-secondary col-lg-9">
-    Smart Vision is a browser-based demonstration of real-time face, eye, and smile-pattern
-    detection. It combines browser camera capture with server-side OpenCV processing over WebRTC.
+    Smart Vision unifies live WebRTC camera analysis, high-resolution static image inspection, and asynchronous background video processing into one cohesive Django platform.
   </p>
 </header>
-<div class="row g-4 mb-5">
-  <section class="col-lg-7">
-    <div class="card border-0 shadow-sm h-100"><div class="card-body p-4">
-      <h2 class="h4">How detection works</h2>
-      <ol class="about-steps mb-0">
-        <li>Your browser requests permission to capture video from its camera.</li>
-        <li>Frames are sent to the application over a WebRTC connection; the web server does not open its own camera.</li>
-        <li>OpenCV Haar Cascade classifiers locate faces and optionally inspect eye and smile-pattern regions.</li>
-        <li>Temporary IDs, detection counts, and frame-rate information are returned with the processed video.</li>
-      </ol>
+
+<div class="row g-4 mb-4">
+  <section class="col-lg-6">
+    <div class="card h-100"><div class="card-body p-4">
+      <h2 class="h5 fw-bold mb-3">Face Detection Engine</h2>
+      <ul class="text-secondary mb-0">
+        <li class="mb-2"><strong>Primary Model — OpenCV YuNet (2023mar):</strong> Lightweight CNN ONNX detector (~227 KB, MIT license) from OpenCV Zoo delivering bounding boxes, calibrated confidence scores, and 5 facial landmarks (eyes, nose tip, mouth corners).</li>
+        <li class="mb-2"><strong>Graceful Fallback — Haar Cascade:</strong> Automatic fallback when ONNX weights are unavailable or explicitly selected for comparison.</li>
+        <li class="mb-2"><strong>Feature Overlays:</strong> Optional eye region and lower-face smile-pattern inspection within detected face regions.</li>
+        <li><strong>Limitations:</strong> Recall decreases under severe occlusion, extreme side profiles, tiny faces (&lt;20px), or heavy motion blur. Detection accuracy is never guaranteed to be 100%.</li>
+      </ul>
     </div></div>
   </section>
-  <section class="col-lg-5">
-    <div class="card border-0 shadow-sm h-100"><div class="card-body p-4">
-      <h2 class="h4">Technologies</h2>
-      <ul class="technology-list mb-0">
-        <li><strong>Python and Django</strong> for web application and APIs</li>
-        <li><strong>OpenCV</strong> for Haar Cascade detection</li>
-        <li><strong>WebRTC and aiortc</strong> for browser-to-server video streaming</li>
-        <li><strong>MySQL or SQLite</strong> through Django ORM for session metadata</li>
-        <li><strong>Bootstrap and JavaScript</strong> for responsive browser UI</li>
+  <section class="col-lg-6">
+    <div class="card h-100"><div class="card-body p-4">
+      <h2 class="h5 fw-bold mb-3">System Architecture</h2>
+      <ul class="text-secondary mb-0">
+        <li class="mb-2"><strong>Live Camera:</strong> Browser <code>getUserMedia()</code> streams frames over WebRTC to Django ASGI + <code>aiortc</code>; server never opens a local hardware camera.</li>
+        <li class="mb-2"><strong>Image Inspection:</strong> Validates JPG/JPEG/PNG/WEBP headers, assesses brightness &amp; sharpness, runs scaled inference, and renders full-resolution annotations.</li>
+        <li class="mb-2"><strong>Video Pipeline:</strong> Streams frames without loading full videos into RAM; Celery + Redis (or local background worker fallback) writes browser-playable H.264 MP4 output with pause, resume, and cancel support.</li>
+        <li><strong>Database &amp; Storage:</strong> MySQL (or SQLite local fallback) stores metadata only; private media files are protected by signed HttpOnly visitor cookies.</li>
       </ul>
     </div></div>
   </section>
 </div>
+
 <div class="alert alert-info" role="note">
-  Smile-pattern detection only marks visual patterns. It does not recognize identity, determine
-  emotion, or make conclusions about a person.
+  <strong>Responsible Use:</strong> Smart Vision assigns temporary session tracking IDs only. It does not perform facial recognition, identify real individuals, or infer human emotions.
 </div>
-<div class="privacy-panel rounded-4 p-4 mt-4">
-  <h2 class="h5">Your privacy and saved media</h2>
-  <p class="mb-3">Camera access starts only after you choose to start it. Screenshots and recordings are saved only after you explicitly request them. Session history is linked to a signed browser identifier, not a public account.</p>
-  <a class="btn btn-outline-primary" href="{% url 'detection:live' %}">Try Live Detection</a>
+
+<div class="privacy-panel mt-4">
+  <h2 class="h5 fw-bold">Privacy &amp; Temporary Media Policy</h2>
+  <p class="text-secondary mb-3">
+    Webcam streams are processed in memory and never stored automatically. Uploaded images and videos are processed in isolated temporary storage and cleaned up automatically unless you explicitly choose to save outputs to your private Gallery.
+  </p>
+  <div class="d-flex flex-wrap gap-2">
+    <a class="btn btn-primary" href="{% url 'detection:live' %}">Open Live Camera</a>
+    <a class="btn btn-outline-primary" href="{% url 'detection:image' %}">Open Image Detect</a>
+    <a class="btn btn-outline-success" href="{% url 'detection:video' %}">Open Video Detect</a>
+  </div>
 </div>
 {% endblock %}

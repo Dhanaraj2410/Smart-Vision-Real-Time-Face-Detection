@@ -1,0 +1,174 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Video Face Detection · Smart Vision{% endblock %}
+{% block content %}
+<div class="live-page">
+  <header class="live-page-header">
+    <div>
+      <p class="section-eyebrow mb-1">Smart Vision / Video Workspace</p>
+      <h1 class="h2 mb-1">Video Face Detection</h1>
+      <p class="live-page-lede mb-0">Upload MP4, AVI, MOV, or WEBM clips for non-blocking background frame-by-frame face detection, tracking IDs, and annotated MP4 export.</p>
+    </div>
+    <span class="live-status live-status-secondary" id="videoStatus" role="status" aria-live="polite">Ready for video</span>
+  </header>
+
+  <section class="vision-workspace" aria-label="Video detection workspace">
+    <!-- Left Column: Controls -->
+    <aside class="workspace-sidebar">
+      <section class="workspace-panel">
+        <h2 class="h6 fw-bold text-uppercase text-secondary mb-3">Processing Controls</h2>
+        <div class="mb-3">
+          <label class="form-label small fw-semibold" for="vidModel">Detection model</label>
+          <select class="form-select form-select-sm" id="vidModel">
+            <option value="yunet" selected>OpenCV YuNet (ONNX)</option>
+            <option value="haar">OpenCV Haar Cascade</option>
+          </select>
+        </div>
+        <div class="mb-3">
+          <div class="d-flex justify-content-between small fw-semibold mb-1">
+            <label for="vidConfidence">Confidence threshold</label>
+            <span class="font-mono" id="vidConfidenceValue">0.60</span>
+          </div>
+          <input class="form-range" id="vidConfidence" type="range" min="0.25" max="0.95" step="0.05" value="0.60">
+        </div>
+        <div class="mb-3">
+          <div class="d-flex justify-content-between small fw-semibold mb-1">
+            <label for="vidMinFace">Min face size (px)</label>
+            <span class="font-mono" id="vidMinFaceValue">40</span>
+          </div>
+          <input class="form-range" id="vidMinFace" type="range" min="20" max="200" step="5" value="40">
+        </div>
+        <div class="mb-3">
+          <label class="form-label small fw-semibold" for="vidFrameSkip">Frame processing cadence</label>
+          <select class="form-select form-select-sm" id="vidFrameSkip">
+            <option value="1" selected>Every frame (1× · Highest accuracy)</option>
+            <option value="2">Every 2nd frame (2× faster)</option>
+            <option value="3">Every 3rd frame (3× faster)</option>
+            <option value="5">Every 5th frame (5× faster)</option>
+          </select>
+        </div>
+        <div class="row g-2 mb-3">
+          <div class="col-6">
+            <label class="form-label small fw-semibold" for="vidBoxColor">Box color</label>
+            <select class="form-select form-select-sm" id="vidBoxColor">
+              {% for preset in box_color_presets %}
+                <option value="{{ preset.key }}">{{ preset.label }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="col-6">
+            <label class="form-label small fw-semibold" for="vidBlurMode">Blur style</label>
+            <select class="form-select form-select-sm" id="vidBlurMode">
+              <option value="pixelate" selected>Pixelate</option>
+              <option value="gaussian">Gaussian Blur</option>
+            </select>
+          </div>
+        </div>
+        <div class="live-settings">
+          <label class="live-setting" for="vidShowConfidence">
+            <input class="form-check-input" id="vidShowConfidence" type="checkbox" checked>
+            <span><span class="live-setting-title">Confidence scores</span><span class="live-setting-description">Show confidence % on boxes</span></span>
+          </label>
+          <label class="live-setting" for="vidLandmarks">
+            <input class="form-check-input" id="vidLandmarks" type="checkbox">
+            <span><span class="live-setting-title">Facial landmarks</span><span class="live-setting-description">5-point eye, nose, mouth markers</span></span>
+          </label>
+          <label class="live-setting" for="vidEyes">
+            <input class="form-check-input" id="vidEyes" type="checkbox" checked>
+            <span><span class="live-setting-title">Eye detection</span><span class="live-setting-description">Highlight eyes inside faces</span></span>
+          </label>
+          <label class="live-setting" for="vidSmiles">
+            <input class="form-check-input" id="vidSmiles" type="checkbox">
+            <span><span class="live-setting-title">Smile patterns</span><span class="live-setting-description">Lower-face visual pattern</span></span>
+          </label>
+          <label class="live-setting" for="vidPrivacy">
+            <input class="form-check-input" id="vidPrivacy" type="checkbox">
+            <span><span class="live-setting-title">Privacy blur</span><span class="live-setting-description">Mask detected faces across frames</span></span>
+          </label>
+        </div>
+      </section>
+    </aside>
+
+    <!-- Center Column: Upload, Progress & Video Players -->
+    <div class="workspace-stage-col">
+      <div class="upload-dropzone" id="videoDropzone" tabindex="0" role="button" aria-label="Select or drag and drop a video">
+        <input type="file" id="videoFileInput" accept=".mp4,.avi,.mov,.webm,video/mp4,video/x-msvideo,video/quicktime,video/webm" hidden>
+        <i class="bi bi-film fs-2 text-success d-block mb-1"></i>
+        <p class="fw-semibold mb-1">Drag &amp; drop a video here, or <span class="text-primary text-decoration-underline">browse</span></p>
+        <p class="small text-secondary mb-0">Supports MP4, AVI, MOV, WEBM · Max {{ max_video_duration }}s duration</p>
+      </div>
+
+      <div class="video-stage d-none" id="videoPlayerStage">
+        <video id="videoPreviewPlayer" controls playsinline aria-label="Video preview player"></video>
+      </div>
+
+      <div class="workspace-panel d-none" id="videoProgressPanel">
+        <div class="d-flex justify-content-between align-items-center mb-1 small fw-semibold">
+          <span id="jobProgressLabel">Queued for background processing...</span>
+          <span class="font-mono"><span id="jobProgressPercent">0.0</span>%</span>
+        </div>
+        <div class="progress mb-2" style="height: 0.75rem;">
+          <div class="progress-bar progress-bar-striped progress-bar-animated" id="jobProgressBar" role="progressbar" style="width: 0%" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div>
+        </div>
+        <div class="d-flex justify-content-between small text-secondary font-mono">
+          <span>Frame <span id="jobCurrentFrame">0</span> / <span id="jobTotalFrames">0</span></span>
+          <span>Speed: <span id="jobProcFps">0.0</span> FPS</span>
+        </div>
+      </div>
+
+      <div class="live-actions">
+        <button class="btn btn-primary" id="startVideoBtn" type="button" disabled><i class="bi bi-play-circle me-1"></i>Start Video Detection</button>
+        <button class="btn btn-outline-warning d-none" id="pauseJobBtn" type="button"><i class="bi bi-pause-fill me-1"></i>Pause</button>
+        <button class="btn btn-outline-success d-none" id="resumeJobBtn" type="button"><i class="bi bi-play-fill me-1"></i>Resume</button>
+        <button class="btn btn-outline-danger d-none" id="cancelJobBtn" type="button"><i class="bi bi-x-octagon me-1"></i>Cancel</button>
+        <button class="btn btn-outline-secondary" id="resetVideoBtn" type="button" disabled><i class="bi bi-arrow-counterclockwise me-1"></i>Reset</button>
+        <a class="btn btn-success d-none" id="downloadVideoBtn" download><i class="bi bi-download me-1"></i>Download Annotated Video</a>
+        <button class="btn btn-outline-primary d-none" id="saveVideoGalleryBtn" type="button"><i class="bi bi-bookmark-plus me-1"></i>Save to Gallery</button>
+        <a class="btn btn-outline-secondary d-none" id="exportVideoCsvBtn"><i class="bi bi-filetype-csv me-1"></i>Export CSV</a>
+      </div>
+    </div>
+
+    <!-- Right Column: Video Metrics -->
+    <aside class="workspace-sidebar">
+      <section class="workspace-panel">
+        <h2 class="h6 fw-bold text-uppercase text-secondary mb-3">Video Telemetry</h2>
+        <div class="live-metric-grid mb-3">
+          <div class="live-metric">
+            <span class="live-metric-label">Max faces</span>
+            <strong class="live-metric-value" id="vidMaxFaces">0</strong>
+          </div>
+          <div class="live-metric">
+            <span class="live-metric-label">Total faces</span>
+            <strong class="live-metric-value" id="vidTotalFaces">0</strong>
+          </div>
+          <div class="live-metric">
+            <span class="live-metric-label">Processing FPS</span>
+            <strong class="live-metric-value" id="vidProcFps">0.0</strong>
+          </div>
+          <div class="live-metric">
+            <span class="live-metric-label">Elapsed</span>
+            <strong class="live-metric-value"><span id="vidElapsed">0.0</span><span class="live-metric-unit"> s</span></strong>
+          </div>
+        </div>
+        <div class="small text-secondary border-top pt-2">
+          <div><strong>File:</strong> <span id="vidFileName">-</span></div>
+          <div><strong>Resolution:</strong> <span id="vidResolution">-</span></div>
+          <div><strong>Duration:</strong> <span id="vidDuration">-</span></div>
+          <div><strong>Source FPS:</strong> <span id="vidSourceFps">-</span></div>
+          <div><strong>Total frames:</strong> <span id="vidTotalFrames">-</span></div>
+        </div>
+      </section>
+
+      <div class="live-privacy-note" role="note">
+        <strong><i class="bi bi-hdd me-1"></i>Non-Blocking Storage Policy</strong>
+        <p class="mb-0 mt-1">Input uploads are removed immediately after processing completes. Annotated outputs are temporary and will not appear in your Gallery unless you click <strong>Save to Gallery</strong>.</p>
+      </div>
+    </aside>
+  </section>
+</div>
+<div class="toast-container position-fixed bottom-0 end-0 p-3" id="toastContainer" aria-live="polite"></div>
+{% endblock %}
+{% block scripts %}
+<span id="videoConfig" data-max-bytes="{{ max_video_bytes }}" hidden></span>
+<script src="{% static 'js/video_detection.js' %}" defer></script>
+{% endblock %}

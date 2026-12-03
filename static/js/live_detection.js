@@ -6,8 +6,21 @@
   const pauseButton = document.getElementById("pauseDetection");
   const screenshotButton = document.getElementById("takeScreenshot");
   const recordingButton = document.getElementById("toggleRecording");
+  const downloadScreenshotLink = document.getElementById("downloadScreenshotLink");
+  const downloadRecordingLink = document.getElementById("downloadRecordingLink");
   const statusBadge = document.getElementById("connectionStatus");
   const canvas = document.getElementById("captureCanvas");
+  const resolutionSelect = document.getElementById("cameraResolution");
+  const modelSelect = document.getElementById("modelSelect");
+  const confidenceSlider = document.getElementById("confidenceThreshold");
+  const confidenceValue = document.getElementById("confidenceValue");
+  const minFaceSlider = document.getElementById("minFaceSize");
+  const minFaceSizeValue = document.getElementById("minFaceSizeValue");
+  const boxColorSelect = document.getElementById("boxColor");
+  const blurModeSelect = document.getElementById("blurMode");
+  const activeModelBadge = document.getElementById("activeModelBadge");
+  const latencyValue = document.getElementById("latencyValue");
+
   const iceServers = JSON.parse(
     document.getElementById("browser-ice-servers").textContent
   );
@@ -20,6 +33,8 @@
     eyes_enabled: document.getElementById("eyesEnabled"),
     smiles_enabled: document.getElementById("smilesEnabled"),
     privacy_enabled: document.getElementById("privacyEnabled"),
+    landmarks_enabled: document.getElementById("landmarksEnabled"),
+    show_confidence: document.getElementById("showConfidence"),
   };
 
   let peer = null;
@@ -31,6 +46,9 @@
   let recordingChunks = [];
   let recordingBytes = 0;
   let recordingStartedAt = 0;
+  let lastScreenshotUrl = null;
+  let lastRecordingUrl = null;
+  let lastFaceCount = 0;
 
   function setStatus(label, style = "secondary") {
     statusBadge.textContent = label;
@@ -80,19 +98,13 @@
     }
     return new Promise((resolve, reject) => {
       const timeout = window.setTimeout(() => {
-        targetPeer.removeEventListener(
-          "icegatheringstatechange",
-          onStateChange
-        );
+        targetPeer.removeEventListener("icegatheringstatechange", onStateChange);
         reject(new Error("Timed out gathering WebRTC network candidates."));
       }, 20000);
       const onStateChange = () => {
         if (targetPeer.iceGatheringState === "complete") {
           window.clearTimeout(timeout);
-          targetPeer.removeEventListener(
-            "icegatheringstatechange",
-            onStateChange
-          );
+          targetPeer.removeEventListener("icegatheringstatechange", onStateChange);
           resolve();
         }
       };
@@ -111,6 +123,13 @@
         eyes_enabled: settingsControls.eyes_enabled.checked,
         smiles_enabled: settingsControls.smiles_enabled.checked,
         privacy_enabled: settingsControls.privacy_enabled.checked,
+        landmarks_enabled: settingsControls.landmarks_enabled.checked,
+        show_confidence: settingsControls.show_confidence.checked,
+        model_name: modelSelect ? modelSelect.value : "yunet",
+        confidence_threshold: confidenceSlider ? Number(confidenceSlider.value) : 0.6,
+        min_face_size: minFaceSlider ? Number(minFaceSlider.value) : 40,
+        box_color: boxColorSelect ? boxColorSelect.value : "sky",
+        blur_mode: blurModeSelect ? blurModeSelect.value : "pixelate",
         paused,
       })
     );
@@ -120,23 +139,35 @@
     if (message.type !== "stats") {
       return;
     }
+    lastFaceCount = message.face_count || 0;
     document.getElementById("faceCount").textContent = message.face_count;
     document.getElementById("eyeCount").textContent = message.eye_count;
     document.getElementById("smileCount").textContent = message.smile_count;
     document.getElementById("peakFaceCount").textContent = message.peak_faces;
     document.getElementById("framesProcessed").textContent = message.frames_processed;
-    document.getElementById("fpsValue").textContent = Number(
-      message.fps
-    ).toFixed(1);
+    document.getElementById("fpsValue").textContent = Number(message.fps).toFixed(1);
+    if (latencyValue && message.processing_time_ms !== undefined) {
+      latencyValue.textContent = Number(message.processing_time_ms).toFixed(1);
+    }
+    if (activeModelBadge && message.model_used) {
+      activeModelBadge.textContent = message.model_used;
+    }
+  }
+
+  function selectedResolution() {
+    const raw = resolutionSelect ? resolutionSelect.value : "640x480";
+    const [w, h] = raw.split("x").map(Number);
+    return {
+      width: { ideal: w || 640, max: w || 640 },
+      height: { ideal: h || 480, max: h || 480 },
+      frameRate: { ideal: 15, max: 20 },
+    };
   }
 
   async function startCamera() {
-    if (
-      !navigator.mediaDevices?.getUserMedia ||
-      !window.RTCPeerConnection
-    ) {
+    if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) {
       showMessage(
-        "This browser does not support camera streaming. Try a current version of Chrome, Edge, Firefox, or Safari.",
+        "This browser does not support camera streaming. Try Chrome, Edge, Firefox, or Safari.",
         "warning"
       );
       return;
@@ -153,11 +184,7 @@
     try {
       localStream = await navigator.mediaDevices.getUserMedia({
         audio: false,
-        video: {
-          width: { ideal: 640, max: 640 },
-          height: { ideal: 480, max: 480 },
-          frameRate: { ideal: 15, max: 15 },
-        },
+        video: selectedResolution(),
       });
 
       const currentPeer = new RTCPeerConnection({ iceServers });
@@ -213,10 +240,17 @@
           "Content-Type": "application/json",
           "X-CSRFToken": csrfToken,
         },
-        body: JSON.stringify(currentPeer.localDescription),
+        body: JSON.stringify({
+          sdp: currentPeer.localDescription.sdp,
+          type: currentPeer.localDescription.type,
+          model_name: modelSelect ? modelSelect.value : "yunet",
+        }),
       });
       const answer = await responseJson(response);
       sessionId = answer.session_id;
+      if (activeModelBadge && answer.model_used) {
+        activeModelBadge.textContent = answer.model_used;
+      }
       await currentPeer.setRemoteDescription(answer);
       setStatus("Waiting for video", "info");
     } catch (error) {
@@ -270,7 +304,7 @@
     pauseButton.disabled = true;
     screenshotButton.disabled = true;
     recordingButton.disabled = true;
-    pauseButton.textContent = "Pause";
+    pauseButton.innerHTML = '<i class="bi bi-pause-fill me-1"></i>Pause';
     paused = false;
     setStatus("Camera stopped");
     document.getElementById("faceCount").textContent = "0";
@@ -279,6 +313,9 @@
     document.getElementById("peakFaceCount").textContent = "0";
     document.getElementById("framesProcessed").textContent = "0";
     document.getElementById("fpsValue").textContent = "0.0";
+    if (latencyValue) {
+      latencyValue.textContent = "0.0";
+    }
   }
 
   async function takeScreenshot() {
@@ -295,14 +332,24 @@
     }
     context.drawImage(video, 0, 0);
     const blob = await new Promise((resolve) =>
-      canvas.toBlob(resolve, "image/jpeg", 0.9)
+      canvas.toBlob(resolve, "image/jpeg", 0.92)
     );
     if (!blob) {
       showMessage("Could not encode the screenshot.", "danger");
       return;
     }
+    if (lastScreenshotUrl) {
+      URL.revokeObjectURL(lastScreenshotUrl);
+    }
+    lastScreenshotUrl = URL.createObjectURL(blob);
+    if (downloadScreenshotLink) {
+      downloadScreenshotLink.href = lastScreenshotUrl;
+      downloadScreenshotLink.classList.remove("d-none");
+    }
+
     const form = new FormData();
     form.append("session_id", sessionId);
+    form.append("faces_detected", String(lastFaceCount));
     form.append("image", blob, "smart-vision.jpg");
     try {
       await responseJson(await fetch("/detect/api/screenshots/", {
@@ -311,17 +358,14 @@
         headers: { "X-CSRFToken": csrfToken },
         body: form,
       }));
-      showMessage("Screenshot saved to your session.", "success");
+      showMessage("Screenshot captured and saved to your session gallery.", "success");
     } catch (error) {
       showMessage(error.message, "danger");
     }
   }
 
   function supportedRecordingType() {
-    if (
-      !window.MediaRecorder ||
-      typeof MediaRecorder.isTypeSupported !== "function"
-    ) {
+    if (!window.MediaRecorder || typeof MediaRecorder.isTypeSupported !== "function") {
       return null;
     }
     const candidates = [
@@ -348,20 +392,13 @@
     recordingChunks = [];
     recordingBytes = 0;
     recordingStartedAt = Date.now();
-    if (!window.MediaRecorder) {
-      showMessage("This browser does not support video recording.", "danger");
-      return;
-    }
     try {
       recorder = new MediaRecorder(
         new MediaStream(videoTracks),
         { mimeType: selectedType[0] }
       );
     } catch {
-      showMessage(
-        "This browser could not start video recording.",
-        "danger"
-      );
+      showMessage("This browser could not start video recording.", "danger");
       recorder = null;
       return;
     }
@@ -387,7 +424,7 @@
       recorder = null;
       return;
     }
-    recordingButton.textContent = "Stop recording";
+    recordingButton.innerHTML = '<i class="bi bi-stop-circle me-1"></i>Stop recording';
     recordingButton.classList.replace("btn-outline-danger", "btn-danger");
     setStatus("Recording", "danger");
   }
@@ -406,23 +443,34 @@
   }
 
   async function uploadRecording() {
-    recordingButton.textContent = "Start recording";
+    recordingButton.innerHTML = '<i class="bi bi-record-circle me-1"></i>Start recording';
     recordingButton.classList.replace("btn-danger", "btn-outline-danger");
-    const duration = Math.max(
-      1,
-      Math.round((Date.now() - recordingStartedAt) / 1000)
-    );
+    const duration = Math.max(1, Math.round((Date.now() - recordingStartedAt) / 1000));
     const type = recorder.mimeType || "video/webm";
     const extension = type.includes("mp4") ? "mp4" : "webm";
     const blob = new Blob(recordingChunks, { type });
     recordingChunks = [];
-    if (!blob.size || !sessionId) {
-      showMessage("Recording was not saved because the session is no longer active.", "warning");
+    if (!blob.size) {
+      return;
+    }
+    if (lastRecordingUrl) {
+      URL.revokeObjectURL(lastRecordingUrl);
+    }
+    lastRecordingUrl = URL.createObjectURL(blob);
+    if (downloadRecordingLink) {
+      downloadRecordingLink.href = lastRecordingUrl;
+      downloadRecordingLink.download = `smart-vision-recording.${extension}`;
+      downloadRecordingLink.classList.remove("d-none");
+    }
+
+    if (!sessionId) {
+      showMessage("Recording ready for download.", "info");
       return;
     }
     const form = new FormData();
     form.append("session_id", sessionId);
     form.append("duration_seconds", String(duration));
+    form.append("faces_detected", String(lastFaceCount));
     form.append("video", blob, `smart-vision.${extension}`);
     try {
       await responseJson(await fetch("/detect/api/recordings/", {
@@ -431,7 +479,7 @@
         headers: { "X-CSRFToken": csrfToken },
         body: form,
       }));
-      showMessage("Recording saved to your session.", "success");
+      showMessage("Recording saved to your session and ready for download.", "success");
     } catch (error) {
       showMessage(error.message, "danger");
     } finally {
@@ -451,18 +499,41 @@
   });
   pauseButton.addEventListener("click", () => {
     paused = !paused;
-    pauseButton.textContent = paused ? "Resume" : "Pause";
+    pauseButton.innerHTML = paused
+      ? '<i class="bi bi-play-fill me-1"></i>Resume'
+      : '<i class="bi bi-pause-fill me-1"></i>Pause';
     sendSettings();
   });
-  Object.values(settingsControls).forEach((control) =>
-    control.addEventListener("change", sendSettings)
-  );
+
+  if (confidenceSlider && confidenceValue) {
+    confidenceSlider.addEventListener("input", () => {
+      confidenceValue.textContent = Number(confidenceSlider.value).toFixed(2);
+    });
+    confidenceSlider.addEventListener("change", sendSettings);
+  }
+  if (minFaceSlider && minFaceSizeValue) {
+    minFaceSlider.addEventListener("input", () => {
+      minFaceSizeValue.textContent = minFaceSlider.value;
+    });
+    minFaceSlider.addEventListener("change", sendSettings);
+  }
+  [modelSelect, boxColorSelect, blurModeSelect].forEach((el) => {
+    if (el) el.addEventListener("change", sendSettings);
+  });
+  Object.values(settingsControls).forEach((control) => {
+    if (control) control.addEventListener("change", sendSettings);
+  });
+
+  if (resolutionSelect) {
+    resolutionSelect.addEventListener("change", () => {
+      if (peer) {
+        showMessage("Stop and restart camera to apply the new capture resolution.", "info");
+      }
+    });
+  }
+
   window.addEventListener("beforeunload", () => {
-    if (peer) {
-      peer.close();
-    }
-    if (localStream) {
-      localStream.getTracks().forEach((track) => track.stop());
-    }
+    if (peer) peer.close();
+    if (localStream) localStream.getTracks().forEach((track) => track.stop());
   });
 })();

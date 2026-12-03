@@ -3,12 +3,17 @@
 {% block content %}
 <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
   <div>
-    <p class="text-uppercase small fw-semibold text-primary mb-1">Workspace</p>
-    <h1 class="h2 mb-1">Your activity</h1>
-    <p class="text-secondary mb-0">Session analytics stored for this browser.</p>
+    <p class="section-eyebrow mb-1">Analytics Workspace</p>
+    <h1 class="h2 fw-bold mb-1">Detection Dashboard</h1>
+    <p class="text-secondary mb-0">Session telemetry and saved outputs scoped to this browser.</p>
   </div>
-  <a class="btn btn-primary" href="{% url 'detection:live' %}">Start a detection session</a>
+  <div class="d-flex flex-wrap gap-2">
+    <a class="btn btn-primary" href="{% url 'detection:live' %}"><i class="bi bi-camera-video me-1"></i>Live Camera</a>
+    <a class="btn btn-outline-primary" href="{% url 'detection:image' %}"><i class="bi bi-image me-1"></i>Image Detect</a>
+    <a class="btn btn-outline-success" href="{% url 'detection:video' %}"><i class="bi bi-film me-1"></i>Video Detect</a>
+  </div>
 </div>
+
 <form class="card card-body mb-4" method="get">
   <div class="row g-2 align-items-end">
     <div class="col-sm-4">
@@ -19,17 +24,45 @@
       <label class="form-label" for="{{ filter_form.end_date.id_for_label }}">Through</label>
       {{ filter_form.end_date }}
     </div>
-    <div class="col-sm-4"><button class="btn btn-outline-primary" type="submit">Apply date filter</button></div>
+    <div class="col-sm-4 d-flex gap-2">
+      <button class="btn btn-outline-primary" type="submit">Apply date filter</button>
+      <a class="btn btn-link" href="{% url 'dashboard:home' %}">Reset</a>
+    </div>
   </div>
 </form>
+
 <div class="row g-3 mb-4">
-  <div class="col-6 col-lg-4"><div class="card h-100"><div class="card-body"><div class="metric-value">{{ session_count }}</div><div class="text-secondary">Detection sessions</div></div></div></div>
-  <div class="col-6 col-lg-4"><div class="card h-100"><div class="card-body"><div class="metric-value">{{ total_faces }}</div><div class="text-secondary">Face detections</div></div></div></div>
-  <div class="col-6 col-lg-4"><div class="card h-100"><div class="card-body"><div class="metric-value">{{ average_fps|floatformat:1 }}</div><div class="text-secondary">Average FPS</div></div></div></div>
-  <div class="col-6 col-lg-4"><div class="card h-100"><div class="card-body"><div class="metric-value">{{ screenshot_count }}</div><div class="text-secondary">Screenshots saved</div></div></div></div>
-  <div class="col-6 col-lg-4"><div class="card h-100"><div class="card-body"><div class="metric-value">{{ recording_count }}</div><div class="text-secondary">Recordings saved</div></div></div></div>
-  <div class="col-6 col-lg-4"><div class="card h-100"><div class="card-body"><div class="metric-value">{{ max_faces }}</div><div class="text-secondary">Maximum faces per frame</div></div></div></div>
+  <div class="col-6 col-md-4 col-xl-3"><div class="card h-100"><div class="card-body"><div class="metric-value">{{ session_count }}</div><div class="text-secondary small">Total sessions</div></div></div></div>
+  <div class="col-6 col-md-4 col-xl-3"><div class="card h-100"><div class="card-body"><div class="metric-value">{{ image_count }}</div><div class="text-secondary small">Images processed</div></div></div></div>
+  <div class="col-6 col-md-4 col-xl-3"><div class="card h-100"><div class="card-body"><div class="metric-value">{{ video_count }}</div><div class="text-secondary small">Videos processed</div></div></div></div>
+  <div class="col-6 col-md-4 col-xl-3"><div class="card h-100"><div class="card-body"><div class="metric-value">{{ total_faces }}</div><div class="text-secondary small">Total faces detected</div></div></div></div>
+  <div class="col-6 col-md-4 col-xl-3"><div class="card h-100"><div class="card-body"><div class="metric-value">{{ avg_processing_ms|floatformat:1 }}<span class="fs-6 text-secondary"> ms</span></div><div class="text-secondary small">Avg processing time</div></div></div></div>
+  <div class="col-6 col-md-4 col-xl-3"><div class="card h-100"><div class="card-body"><div class="metric-value">{{ average_fps|floatformat:1 }}</div><div class="text-secondary small">Average FPS</div></div></div></div>
+  <div class="col-6 col-md-4 col-xl-3"><div class="card h-100"><div class="card-body"><div class="metric-value">{{ screenshot_count }}</div><div class="text-secondary small">Saved images</div></div></div></div>
+  <div class="col-6 col-md-4 col-xl-3"><div class="card h-100"><div class="card-body"><div class="metric-value">{{ recording_count }}</div><div class="text-secondary small">Saved videos</div></div></div></div>
 </div>
+
+<div class="row g-4 mb-4">
+  <section class="col-lg-8">
+    <div class="card h-100">
+      <div class="card-header bg-white"><h2 class="h5 mb-0">Detection activity</h2></div>
+      <div class="card-body">
+        <canvas id="activityChart" height="110" aria-label="Daily face, eye and smile detections"></canvas>
+        {{ chart_data|json_script:"activity-data" }}
+      </div>
+    </div>
+  </section>
+  <section class="col-lg-4">
+    <div class="card h-100">
+      <div class="card-header bg-white"><h2 class="h5 mb-0">Sessions by mode</h2></div>
+      <div class="card-body d-flex align-items-center justify-content-center">
+        <canvas id="modeChart" height="180" aria-label="Sessions by detection mode"></canvas>
+        {{ mode_chart_data|json_script:"mode-data" }}
+      </div>
+    </div>
+  </section>
+</div>
+
 <section class="card mb-4">
   <div class="card-header bg-white"><h2 class="h5 mb-0">Compare sessions</h2></div>
   <div class="card-body">
@@ -58,7 +91,7 @@
             <tr>
               <th scope="col">Metric</th>
               {% for session in comparison_sessions %}
-                <th scope="col">{{ session.started_at|date:"M j, Y H:i" }}</th>
+                <th scope="col">{{ session.started_at|date:"M j, Y H:i" }} ({{ session.get_mode_display }})</th>
               {% endfor %}
               <th scope="col">Difference (second - first)</th>
             </tr>
@@ -77,58 +110,56 @@
     {% endif %}
   </div>
 </section>
+
 <section class="card mb-4">
-  <div class="card-header bg-white"><h2 class="h5 mb-0">Detection activity</h2></div>
-  <div class="card-body"><canvas id="activityChart" height="90" aria-label="Daily face, eye and smile detections"></canvas>
-    {{ chart_data|json_script:"activity-data" }}
-  </div>
-</section>
-<section class="card">
   <div class="card-header bg-white d-flex justify-content-between align-items-center">
-    <h2 class="h5 mb-0">Recent sessions</h2>
+    <h2 class="h5 mb-0">Recent activity</h2>
     <a href="{% url 'detection:history' %}">View all</a>
   </div>
   <div class="table-responsive">
     <table class="table align-middle mb-0">
-      <thead><tr><th>Started</th><th>Status</th><th>Frames</th><th>Faces</th><th>Average FPS</th></tr></thead>
+      <thead><tr><th>Started</th><th>Mode</th><th>Model</th><th>Status</th><th>Frames</th><th>Faces</th><th>Avg FPS</th></tr></thead>
       <tbody>
       {% for session in sessions %}
         <tr>
           <td><a href="{% url 'detection:session_detail' session.session_id %}">{{ session.started_at|date:"M j, Y H:i" }}</a></td>
+          <td><span class="badge text-bg-secondary">{{ session.get_mode_display }}</span></td>
+          <td class="font-mono small">{{ session.model_name }}</td>
           <td>{{ session.get_status_display }}</td>
           <td>{{ session.total_frames }}</td>
           <td>{{ session.total_face_detections }}</td>
           <td>{{ session.average_fps|floatformat:1 }}</td>
         </tr>
       {% empty %}
-        <tr><td class="text-secondary py-4 text-center" colspan="5">No sessions yet. Start your first detection session to see analytics here.</td></tr>
+        <tr><td class="text-secondary py-4 text-center" colspan="7">No sessions yet. Start live, image, or video detection to see analytics here.</td></tr>
       {% endfor %}
       </tbody>
     </table>
   </div>
 </section>
-<div class="row g-3 mt-1">
+
+<div class="row g-3">
   <section class="col-lg-6">
     <div class="card h-100">
-      <div class="card-header bg-white"><h2 class="h5 mb-0">Recent screenshots</h2></div>
+      <div class="card-header bg-white"><h2 class="h5 mb-0">Recent saved images</h2></div>
       <div class="card-body">
         {% for screenshot in recent_screenshots %}
           <a class="d-inline-block me-2 mb-2" href="{% url 'detection:screenshot_file' screenshot.pk %}">
-            <img class="recent-thumb" src="{% url 'detection:screenshot_file' screenshot.pk %}" alt="Saved detection screenshot">
+            <img class="recent-thumb" src="{% url 'detection:screenshot_file' screenshot.pk %}" alt="Saved detection image">
           </a>
-        {% empty %}<p class="text-secondary mb-0">No screenshots saved yet.</p>{% endfor %}
+        {% empty %}<p class="text-secondary mb-0">No saved images yet.</p>{% endfor %}
       </div>
     </div>
   </section>
   <section class="col-lg-6">
     <div class="card h-100">
-      <div class="card-header bg-white"><h2 class="h5 mb-0">Recent recordings</h2></div>
+      <div class="card-header bg-white"><h2 class="h5 mb-0">Recent saved videos</h2></div>
       <div class="list-group list-group-flush">
         {% for recording in recent_recordings %}
           <a class="list-group-item list-group-item-action" href="{% url 'detection:recording_file' recording.pk %}">
-            {{ recording.created_at|date:"M j, Y H:i" }} · {{ recording.duration_seconds }}s
+            {{ recording.title|default:"Recording" }} · {{ recording.created_at|date:"M j, Y H:i" }} · {{ recording.duration_seconds }}s
           </a>
-        {% empty %}<div class="list-group-item text-secondary">No recordings saved yet.</div>{% endfor %}
+        {% empty %}<div class="list-group-item text-secondary">No saved videos yet.</div>{% endfor %}
       </div>
     </div>
   </section>
@@ -138,34 +169,61 @@
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
 <script>
   const activity = JSON.parse(document.getElementById("activity-data").textContent);
+  const modeData = JSON.parse(document.getElementById("mode-data").textContent);
+  const darkMode = document.documentElement.dataset.theme === "dark";
+  const textColor = darkMode ? "#94a3b8" : "#475569";
+  const gridColor = darkMode ? "rgba(148,163,184,0.14)" : "#e2e8f0";
+
   const chartCanvas = document.getElementById("activityChart");
   if (activity.length && window.Chart) {
-    const darkMode = document.documentElement.dataset.theme === "dark";
-    const textColor = darkMode ? "#afbec8" : "#607481";
     new Chart(chartCanvas, {
       type: "line",
       data: {
         labels: activity.map((item) => item.date),
         datasets: [
-          { label: "Faces", data: activity.map((item) => item.faces), borderColor: "#176b87", tension: 0.25 },
-          { label: "Eyes", data: activity.map((item) => item.eyes), borderColor: "#29a879", tension: 0.25 },
-          { label: "Smile patterns", data: activity.map((item) => item.smiles), borderColor: "#d76b58", tension: 0.25 },
+          { label: "Faces", data: activity.map((item) => item.faces), borderColor: "#2563eb", backgroundColor: "rgba(37,99,235,0.12)", fill: true, tension: 0.25 },
+          { label: "Eyes", data: activity.map((item) => item.eyes), borderColor: "#10b981", tension: 0.25 },
+          { label: "Smile patterns", data: activity.map((item) => item.smiles), borderColor: "#f59e0b", tension: 0.25 },
         ],
       },
       options: {
         responsive: true,
-        maintainAspectRatio: true,
         plugins: { legend: { labels: { color: textColor } } },
         scales: {
-          x: { ticks: { color: textColor }, grid: { color: darkMode ? "#344651" : "#e4ebef" } },
-          y: { beginAtZero: true, ticks: { color: textColor }, grid: { color: darkMode ? "#344651" : "#e4ebef" } },
+          x: { ticks: { color: textColor }, grid: { color: gridColor } },
+          y: { beginAtZero: true, ticks: { color: textColor }, grid: { color: gridColor } },
         },
       },
     });
   } else {
     chartCanvas.replaceWith(Object.assign(document.createElement("p"), {
       className: "text-secondary mb-0",
-      textContent: "Detection samples will appear here after a session is complete.",
+      textContent: "Detection timeline samples will appear here after sessions run.",
+    }));
+  }
+
+  const modeCanvas = document.getElementById("modeChart");
+  const modeTotal = modeData.reduce((sum, item) => sum + item.count, 0);
+  if (modeTotal > 0 && window.Chart) {
+    new Chart(modeCanvas, {
+      type: "doughnut",
+      data: {
+        labels: modeData.map((item) => item.label),
+        datasets: [{
+          data: modeData.map((item) => item.count),
+          backgroundColor: ["#0ea5e9", "#6366f1", "#10b981"],
+          borderWidth: 0,
+        }],
+      },
+      options: {
+        responsive: true,
+        plugins: { legend: { position: "bottom", labels: { color: textColor } } },
+      },
+    });
+  } else {
+    modeCanvas.replaceWith(Object.assign(document.createElement("p"), {
+      className: "text-secondary mb-0",
+      textContent: "Run live, image, or video detection to compare modes.",
     }));
   }
 </script>
