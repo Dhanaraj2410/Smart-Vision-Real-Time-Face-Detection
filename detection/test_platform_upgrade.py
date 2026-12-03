@@ -224,6 +224,35 @@ class VideoDetectionWorkflowTests(TestCase):
         resp = self.client.post(reverse("detection:create_video_job"), {"video": bad_video})
         self.assertEqual(resp.status_code, 400)
 
+    def test_video_dispatch_failure_cleans_upload_and_marks_session_failed(self):
+        upload = SimpleUploadedFile(
+            "dispatch-failure.mp4",
+            _make_synthetic_mp4_bytes(frames=4, fps=4),
+            content_type="video/mp4",
+        )
+
+        with patch(
+            "detection.views.dispatch_video_job",
+            side_effect=RuntimeError("worker unavailable"),
+        ):
+            response = self.client.post(
+                reverse("detection:create_video_job"),
+                {"video": upload},
+            )
+
+        self.assertEqual(response.status_code, 503)
+        job = VideoProcessingJob.objects.get(
+            original_filename="dispatch-failure.mp4"
+        )
+        self.assertEqual(job.status, VideoProcessingJob.Status.FAILED)
+        self.assertEqual(job.input_path, "")
+        self.assertFalse(
+            (Path(self.temp_media.name) / "temp_uploads"
+             / str(job.visitor_id) / f"{job.job_id}.mp4").exists()
+        )
+        job.session.refresh_from_db()
+        self.assertEqual(job.session.status, DetectionSession.Status.FAILED)
+
     def test_video_processing_end_to_end_download_csv_save_and_isolation(self):
         mp4_bytes = _make_synthetic_mp4_bytes(width=160, height=120, frames=8, fps=8)
         upload = SimpleUploadedFile("clip.mp4", mp4_bytes, content_type="video/mp4")

@@ -18,7 +18,7 @@ from django.contrib import messages
 from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.core.files.base import File
 from django.core.paginator import Paginator
-from django.db import DatabaseError
+from django.db import DatabaseError, transaction
 from django.db.models import Avg, Count, Q, Sum
 from django.http import (
     FileResponse,
@@ -577,36 +577,72 @@ def create_video_job(request):
         "show_confidence": show_confidence,
     }
 
-    visitor, _ = VisitorIdentity.objects.get_or_create(visitor_id=request.visitor_id)
-    session = DetectionSession.objects.create(
-        visitor=visitor,
-        mode=DetectionSession.Mode.VIDEO,
-        model_name=model_name,
-        settings_snapshot=settings_snapshot,
-        status=DetectionSession.Status.ACTIVE,
-    )
-    job = VideoProcessingJob.objects.create(
-        job_id=job_uuid,
-        visitor=visitor,
-        session=session,
-        original_filename=Path(upload.name).name[:255],
-        video_format=video_format,
-        file_size_bytes=int(upload.size),
-        input_path=input_rel,
-        status=VideoProcessingJob.Status.QUEUED,
-        total_frames=meta["total_frames"],
-        duration_seconds=meta["duration_seconds"],
-        width=meta["width"],
-        height=meta["height"],
-        source_fps=meta["fps"],
-        frame_skip=frame_skip,
-        model_used=model_name,
-        confidence_threshold=confidence,
-        min_face_size=min_face_size,
-        settings_json=settings_snapshot,
-    )
+    try:
+        with transaction.atomic():
+            visitor, _ = VisitorIdentity.objects.get_or_create(
+                visitor_id=request.visitor_id
+            )
+            session = DetectionSession.objects.create(
+                visitor=visitor,
+                mode=DetectionSession.Mode.VIDEO,
+                model_name=model_name,
+                settings_snapshot=settings_snapshot,
+                status=DetectionSession.Status.ACTIVE,
+            )
+            job = VideoProcessingJob.objects.create(
+                job_id=job_uuid,
+                visitor=visitor,
+                session=session,
+                original_filename=Path(upload.name).name[:255],
+                video_format=video_format,
+                file_size_bytes=int(upload.size),
+                input_path=input_rel,
+                status=VideoProcessingJob.Status.QUEUED,
+                total_frames=meta["total_frames"],
+                duration_seconds=meta["duration_seconds"],
+                width=meta["width"],
+                height=meta["height"],
+                source_fps=meta["fps"],
+                frame_skip=frame_skip,
+                model_used=model_name,
+                confidence_threshold=confidence,
+                min_face_size=min_face_size,
+                settings_json=settings_snapshot,
+            )
+    except DatabaseError:
+        _remove_temp_file(input_rel)
+        logger.exception("Could not save uploaded video job metadata.")
+        return JsonResponse(
+            {"error": "Video processing could not be started. Please try again."},
+            status=503,
+        )
 
-    backend = dispatch_video_job(job)
+    try:
+        backend = dispatch_video_job(job)
+    except Exception:
+        logger.exception("Could not dispatch video processing job %s.", job.job_id)
+        _remove_temp_file(input_rel)
+        VideoProcessingJob.objects.filter(
+            pk=job.pk,
+            status=VideoProcessingJob.Status.QUEUED,
+        ).update(
+            status=VideoProcessingJob.Status.FAILED,
+            input_path="",
+            error_message="Video processing could not be started. Please try again.",
+            completed_at=timezone.now(),
+        )
+        DetectionSession.objects.filter(
+            pk=session.pk,
+            status=DetectionSession.Status.ACTIVE,
+        ).update(
+            status=DetectionSession.Status.FAILED,
+            ended_at=timezone.now(),
+        )
+        return JsonResponse(
+            {"error": "Video processing could not be started. Please try again."},
+            status=503,
+        )
+
     return JsonResponse(
         {
             "job_id": str(job.job_id),
