@@ -59,7 +59,43 @@
     pollingEnabled = false;
   }
 
-  function handleFileSelected(file) {
+  async function clearActiveJob() {
+    if (!activeJobId) return true;
+    const jobId = activeJobId;
+    try {
+      const cancelResponse = await fetch(
+        `/detect/api/videos/jobs/${jobId}/cancel/`,
+        {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "X-CSRFToken": csrfToken },
+        }
+      );
+      const cancelData = await cancelResponse.json();
+      if (!cancelResponse.ok) {
+        throw new Error(cancelData.error || "Could not cancel the previous job.");
+      }
+
+      const clearResponse = await fetch(
+        `/detect/api/videos/jobs/${jobId}/clear/`,
+        {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "X-CSRFToken": csrfToken },
+        }
+      );
+      if (!clearResponse.ok) {
+        throw new Error("Could not clear the previous job's temporary files.");
+      }
+      activeJobId = null;
+      return true;
+    } catch (error) {
+      showToast(error.message, "warning");
+      return false;
+    }
+  }
+
+  async function handleFileSelected(file) {
     if (!file) return;
     const ext = file.name.split(".").pop().toLowerCase();
     if (!["mp4", "avi", "mov", "webm"].includes(ext)) {
@@ -70,8 +106,8 @@
       showToast("Selected video exceeds the configured upload size limit.", "warning");
       return;
     }
+    if (!(await clearActiveJob())) return;
     selectedFile = file;
-    activeJobId = null;
     stopPolling();
 
     if (localPreviewUrl) URL.revokeObjectURL(localPreviewUrl);
@@ -292,13 +328,7 @@
 
   async function resetWorkspace() {
     stopPolling();
-    if (activeJobId) {
-      fetch(`/detect/api/videos/jobs/${activeJobId}/clear/`, {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "X-CSRFToken": csrfToken },
-      }).catch(() => {});
-    }
+    if (!(await clearActiveJob())) return;
     activeJobId = null;
     selectedFile = null;
     fileInput.value = "";
@@ -336,14 +366,14 @@
     dropzone.classList.add("is-dragover");
   });
   dropzone.addEventListener("dragleave", () => dropzone.classList.remove("is-dragover"));
-  dropzone.addEventListener("drop", (e) => {
+  dropzone.addEventListener("drop", async (e) => {
     e.preventDefault();
     dropzone.classList.remove("is-dragover");
-    if (e.dataTransfer?.files?.length) handleFileSelected(e.dataTransfer.files[0]);
+    if (e.dataTransfer?.files?.length) await handleFileSelected(e.dataTransfer.files[0]);
   });
 
-  fileInput.addEventListener("change", () => {
-    if (fileInput.files?.length) handleFileSelected(fileInput.files[0]);
+  fileInput.addEventListener("change", async () => {
+    if (fileInput.files?.length) await handleFileSelected(fileInput.files[0]);
   });
   startBtn.addEventListener("click", startProcessing);
   pauseBtn.addEventListener("click", () => jobAction("pause"));
