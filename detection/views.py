@@ -581,13 +581,13 @@ def create_video_job(request):
     model_name = form.cleaned_data.get("model_name") or settings.DEFAULT_DETECTOR_MODEL
     confidence = form.cleaned_data.get("confidence_threshold")
     confidence = (
-        cv_config.DEFAULT_UPLOAD_CONFIDENCE_THRESHOLD
+        cv_config.DEFAULT_VIDEO_CONFIDENCE_THRESHOLD
         if confidence is None
         else float(confidence)
     )
     min_face_size = (
         form.cleaned_data.get("min_face_size")
-        or cv_config.DEFAULT_UPLOAD_MIN_FACE_SIZE
+        or cv_config.DEFAULT_VIDEO_MIN_FACE_SIZE
     )
     processing_mode = form.cleaned_data.get("processing_mode") or "balanced"
     small_face_mode = (
@@ -722,6 +722,7 @@ def _serialize_video_job(job):
         "source_fps": round(job.source_fps, 2),
         "processed_fps": round(job.processed_fps, 2),
         "max_faces": job.max_faces,
+        "current_face_count": job.current_face_count,
         "total_face_detections": job.total_face_detections,
         "eye_detection_frames": job.eye_detection_frames,
         "smile_detection_frames": job.smile_detection_frames,

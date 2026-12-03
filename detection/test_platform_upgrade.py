@@ -268,6 +268,11 @@ class VideoDetectionWorkflowTests(TestCase):
         self.assertContains(page, "Start Video Detection")
         self.assertContains(page, 'id="vidProcessingMode"')
         self.assertContains(page, 'id="vidSmallFaceMode"')
+        self.assertContains(page, 'id="vidConfidence" type="range" min="0.20" max="0.90"')
+        self.assertContains(page, 'id="vidMinFace" type="range" min="8"')
+        self.assertContains(page, "Original Video")
+        self.assertContains(page, "Processed Video (Face Detection)")
+        self.assertContains(page, 'id="vidCurrentFaces"')
 
         bad_video = SimpleUploadedFile("bad.mp4", b"not a valid mp4", content_type="video/mp4")
         resp = self.client.post(reverse("detection:create_video_job"), {"video": bad_video})
@@ -302,6 +307,32 @@ class VideoDetectionWorkflowTests(TestCase):
         job.session.refresh_from_db()
         self.assertEqual(job.session.status, DetectionSession.Status.FAILED)
 
+    def test_video_settings_reach_detector(self):
+        upload = SimpleUploadedFile(
+            "custom-settings.mp4",
+            _make_synthetic_mp4_bytes(width=160, height=120, frames=4, fps=4),
+            content_type="video/mp4",
+        )
+
+        with patch.object(YuNetFaceDetector, "analyze", return_value=[]) as analyze_mock:
+            response = self.client.post(
+                reverse("detection:create_video_job"),
+                {
+                    "video": upload,
+                    "model_name": "yunet",
+                    "confidence_threshold": "0.75",
+                    "min_face_size": "8",
+                    "small_face_mode": "false",
+                },
+            )
+
+        self.assertEqual(response.status_code, 201, response.content)
+        analyze_mock.assert_called()
+        self.assertEqual(
+            analyze_mock.call_args.kwargs["confidence_threshold"], 0.75
+        )
+        self.assertEqual(analyze_mock.call_args.kwargs["min_face_size"], (8, 8))
+
     def test_video_processing_end_to_end_download_csv_save_and_isolation(self):
         mp4_bytes = _make_synthetic_mp4_bytes(width=160, height=120, frames=8, fps=8)
         upload = SimpleUploadedFile("clip.mp4", mp4_bytes, content_type="video/mp4")
@@ -317,9 +348,17 @@ class VideoDetectionWorkflowTests(TestCase):
                     "eyes": [],
                     "smiles": [],
                     "model": "yunet",
-                }
+                },
+                {
+                    "box": (100, 25, 45, 50),
+                    "confidence": 0.88,
+                    "landmarks": [],
+                    "eyes": [],
+                    "smiles": [],
+                    "model": "yunet",
+                },
             ],
-        ):
+        ) as analyze_mock:
             create_resp = self.client.post(
                 reverse("detection:create_video_job"),
                 {
@@ -328,10 +367,15 @@ class VideoDetectionWorkflowTests(TestCase):
                     "processing_mode": "fast",
                     "small_face_mode": "false",
                     "frame_skip": "2",
-                    "confidence_threshold": "0.60",
-                    "min_face_size": "30",
                     "privacy_enabled": "on",
                 },
+            )
+            analyze_mock.assert_called()
+            self.assertEqual(
+                analyze_mock.call_args.kwargs["confidence_threshold"], 0.50
+            )
+            self.assertEqual(
+                analyze_mock.call_args.kwargs["min_face_size"], (24, 24)
             )
 
         self.assertEqual(create_resp.status_code, 201, create_resp.content)
@@ -346,18 +390,37 @@ class VideoDetectionWorkflowTests(TestCase):
         self.assertFalse(status_data["small_face_mode"])
         self.assertEqual(status_data["progress_percent"], 100.0)
         self.assertGreaterEqual(status_data["total_frames"], 8)
-        self.assertEqual(status_data["max_faces"], 1)
+        self.assertEqual(status_data["current_face_count"], 2)
+        self.assertEqual(status_data["max_faces"], 2)
+        self.assertEqual(status_data["total_face_detections"], 8)
 
         job = VideoProcessingJob.objects.get(job_id=job_id)
         self.assertEqual(job.settings_json["processing_mode"], "fast")
         self.assertFalse(job.settings_json["small_face_mode"])
+        self.assertEqual(job.confidence_threshold, 0.50)
+        self.assertEqual(job.min_face_size, 24)
         # Input upload must be cleaned up automatically
         self.assertEqual(job.input_path, "")
         output_path = Path(self.temp_media.name) / job.output_path
         self.assertTrue(output_path.is_file())
         with av.open(str(output_path), mode="r") as processed_video:
             output_stream = processed_video.streams.video[0]
-            self.assertEqual(sum(1 for _ in processed_video.decode(output_stream)), 8)
+            output_frames = [
+                frame.to_ndarray(format="bgr24")
+                for frame in processed_video.decode(output_stream)
+            ]
+        self.assertEqual(len(output_frames), 8)
+        # Verify the annotated outline survives encoding, even with privacy blur on.
+        for annotated_frame in output_frames[:2]:
+            border_pixel = annotated_frame[25, 25].astype(np.int16)
+            face_interior_pixel = annotated_frame[35, 35].astype(np.int16)
+            self.assertGreater(
+                np.linalg.norm(border_pixel - face_interior_pixel),
+                35,
+                f"Encoded outline pixel {border_pixel.tolist()} did not differ "
+                f"from blurred face interior {face_interior_pixel.tolist()}",
+            )
+            self.assertGreater(border_pixel[0], border_pixel[2])
 
         # Download & preview work for owner, 404 for another visitor
         preview_resp = self.client.get(status_data["preview_url"])

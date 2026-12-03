@@ -3,6 +3,9 @@
   const fileInput = document.getElementById("videoFileInput");
   const playerStage = document.getElementById("videoPlayerStage");
   const player = document.getElementById("videoPreviewPlayer");
+  const originalPreviewBtn = document.getElementById("originalVideoPreviewBtn");
+  const processedPreviewBtn = document.getElementById("processedVideoPreviewBtn");
+  const previewLabel = document.getElementById("videoPreviewLabel");
   const progressPanel = document.getElementById("videoProgressPanel");
   const progressLabel = document.getElementById("jobProgressLabel");
   const progressPercent = document.getElementById("jobProgressPercent");
@@ -28,6 +31,8 @@
 
   let selectedFile = null;
   let localPreviewUrl = null;
+  let processedPreviewUrl = null;
+  let activePreviewMode = null;
   let activeJobId = null;
   let pollTimer = null;
   let pollingEnabled = false;
@@ -37,6 +42,29 @@
   function setStatus(label, style = "secondary") {
     statusBadge.textContent = label;
     statusBadge.className = `live-status live-status-${style}`;
+  }
+
+  function showVideoPreview(mode) {
+    const url = mode === "processed" ? processedPreviewUrl : localPreviewUrl;
+    if (!url) return;
+    if (activePreviewMode !== mode) {
+      player.pause();
+      player.src = url;
+      player.load();
+      activePreviewMode = mode;
+    }
+    const processed = mode === "processed";
+    originalPreviewBtn.classList.toggle("active", !processed);
+    originalPreviewBtn.setAttribute("aria-pressed", String(!processed));
+    processedPreviewBtn.classList.toggle("active", processed);
+    processedPreviewBtn.setAttribute("aria-pressed", String(processed));
+    previewLabel.textContent = processed
+      ? "Processed Video (Face Detection)"
+      : "Original Video";
+    player.setAttribute(
+      "aria-label",
+      processed ? "Processed video with face detections" : "Original video preview"
+    );
   }
 
   function showToast(message, type = "info") {
@@ -112,18 +140,22 @@
 
     if (localPreviewUrl) URL.revokeObjectURL(localPreviewUrl);
     localPreviewUrl = URL.createObjectURL(file);
-    player.src = localPreviewUrl;
+    processedPreviewUrl = null;
+    activePreviewMode = null;
+    processedPreviewBtn.disabled = true;
     player.onloadedmetadata = () => {
       document.getElementById("vidResolution").textContent =
         `${player.videoWidth || "-"} × ${player.videoHeight || "-"}`;
       document.getElementById("vidDuration").textContent =
         Number.isFinite(player.duration) ? `${player.duration.toFixed(1)}s` : "-";
     };
+    showVideoPreview("original");
 
     document.getElementById("vidFileName").textContent = file.name;
     document.getElementById("vidSourceFps").textContent = "-";
     document.getElementById("vidTotalFrames").textContent = "-";
     document.getElementById("vidMaxFaces").textContent = "0";
+    document.getElementById("vidCurrentFaces").textContent = "0";
     document.getElementById("vidTotalFaces").textContent = "0";
     document.getElementById("vidProcFps").textContent = "0.0";
     document.getElementById("vidElapsed").textContent = "0.0";
@@ -216,6 +248,7 @@
       document.getElementById("jobTotalFrames").textContent = data.total_frames;
       document.getElementById("jobProcFps").textContent = Number(data.processed_fps).toFixed(1);
       document.getElementById("vidMaxFaces").textContent = data.max_faces;
+      document.getElementById("vidCurrentFaces").textContent = data.current_face_count;
       document.getElementById("vidTotalFaces").textContent = data.total_face_detections;
       document.getElementById("vidDetectorInfo").textContent =
         `${data.model_used} · ${data.processing_mode} · ${data.small_face_mode ? "small-face tiles on" : "tiles off"}`;
@@ -242,8 +275,9 @@
         setStatus("Completed", "success");
 
         if (data.preview_url) {
-          player.src = `${data.preview_url}?t=${Date.now()}`;
-          player.load();
+          processedPreviewUrl = `${data.preview_url}?t=${Date.now()}`;
+          processedPreviewBtn.disabled = false;
+          showVideoPreview("processed");
         }
         if (data.download_url) {
           downloadBtn.href = data.download_url;
@@ -335,6 +369,8 @@
     if (!(await clearActiveJob())) return;
     activeJobId = null;
     selectedFile = null;
+    processedPreviewUrl = null;
+    activePreviewMode = null;
     fileInput.value = "";
     player.removeAttribute("src");
     player.load();
@@ -353,6 +389,7 @@
     downloadBtn.classList.add("d-none");
     saveGalleryBtn.classList.add("d-none");
     exportCsvBtn.classList.add("d-none");
+    processedPreviewBtn.disabled = true;
     progressBar.style.width = "0%";
     progressBar.classList.add("progress-bar-animated");
     setStatus("Ready for video", "secondary");
@@ -380,6 +417,8 @@
     if (fileInput.files?.length) await handleFileSelected(fileInput.files[0]);
   });
   startBtn.addEventListener("click", startProcessing);
+  originalPreviewBtn.addEventListener("click", () => showVideoPreview("original"));
+  processedPreviewBtn.addEventListener("click", () => showVideoPreview("processed"));
   pauseBtn.addEventListener("click", () => jobAction("pause"));
   resumeBtn.addEventListener("click", () => jobAction("resume"));
   cancelBtn.addEventListener("click", () => jobAction("cancel"));

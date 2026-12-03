@@ -252,10 +252,11 @@ class VisionFrameProcessor:
         privacy_enabled,
         draw_hud=True,
         show_overlay_label=True,
+        draw_privacy_boxes=False,
     ):
         img_h, img_w = rendered.shape[:2]
         font_scale = max(0.48, min(0.9, img_w / 1100.0))
-        thickness = max(2, int(round(img_w / 480.0)))
+        thickness = max(3, min(4, int(round(img_w / 480.0))))
         structured = []
 
         for index, result in enumerate(results):
@@ -264,6 +265,8 @@ class VisionFrameProcessor:
             y = max(0, min(img_h - 1, y))
             width = max(1, min(img_w - x, width))
             height = max(1, min(img_h - y, height))
+            right = min(img_w - 1, x + width - 1)
+            bottom = min(img_h - 1, y + height - 1)
             track_id = face_ids.get(index, index + 1)
             confidence = result.get("confidence")
 
@@ -273,14 +276,15 @@ class VisionFrameProcessor:
                     rendered[y:y + height, x:x + width] = _apply_privacy_blur(
                         region, width, height, blur_mode=self.blur_mode
                     )
-            else:
+            if not privacy_enabled or draw_privacy_boxes:
                 cv2.rectangle(
                     rendered,
                     (x, y),
-                    (x + width, y + height),
+                    (right, bottom),
                     self.box_color,
                     thickness,
                 )
+            if not privacy_enabled:
                 for eye_x, eye_y, eye_width, eye_height in result.get("eyes", []):
                     cv2.rectangle(
                         rendered,
@@ -318,10 +322,11 @@ class VisionFrameProcessor:
                 )
                 label_y = max(th + 8, y - 6)
                 bg_top = max(0, label_y - th - 6)
-                bg_right = min(img_w, x + tw + 10)
+                label_x = x if x + tw + 10 <= img_w else max(0, x - tw - 10)
+                bg_right = min(img_w - 1, label_x + tw + 10)
                 cv2.rectangle(
                     rendered,
-                    (x, bg_top),
+                    (label_x, bg_top),
                     (bg_right, label_y + baseline),
                     self.box_color,
                     -1,
@@ -329,7 +334,7 @@ class VisionFrameProcessor:
                 cv2.putText(
                     rendered,
                     label,
-                    (x + 5, label_y),
+                    (label_x + 5, label_y),
                     cv2.FONT_HERSHEY_SIMPLEX,
                     font_scale,
                     (255, 255, 255),
@@ -423,6 +428,7 @@ class VisionFrameProcessor:
         processing_mode="balanced",
         draw_hud=False,
         reset_tracker=False,
+        draw_privacy_boxes=False,
     ):
         """Detect at multiple scales and optionally tile native-resolution frames."""
         if reset_tracker:
@@ -442,7 +448,7 @@ class VisionFrameProcessor:
             detect_frame = cv2.resize(
                 frame, (detect_w, detect_h), interpolation=cv2.INTER_AREA
             )
-            min_size_scaled = max(16, int(round(self.min_face_size * detect_scale)))
+            min_size_scaled = max(8, int(round(self.min_face_size * detect_scale)))
         else:
             detect_frame = frame
             detect_w, detect_h = orig_w, orig_h
@@ -523,6 +529,7 @@ class VisionFrameProcessor:
             face_ids,
             privacy_enabled=privacy_enabled,
             draw_hud=draw_hud,
+            draw_privacy_boxes=draw_privacy_boxes,
         )
         stats = {
             "face_count": len(results),

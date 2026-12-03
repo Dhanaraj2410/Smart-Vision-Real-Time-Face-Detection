@@ -166,19 +166,28 @@ def _claim_video_job(job):
     return False
 
 
-def _draw_cached_detections(frame, cached_detections, box_color, privacy_enabled, blur_mode):
+def _draw_cached_detections(
+    frame,
+    cached_detections,
+    box_color,
+    privacy_enabled,
+    blur_mode,
+    show_confidence=True,
+):
     rendered = frame.copy()
     if not cached_detections:
         return rendered
     img_h, img_w = rendered.shape[:2]
     font_scale = max(0.48, min(0.9, img_w / 1100.0))
-    thickness = max(2, int(round(img_w / 480.0)))
+    thickness = max(3, min(4, int(round(img_w / 480.0))))
     for item in cached_detections:
         x, y, w, h = item["box"]
         x = max(0, min(img_w - 1, x))
         y = max(0, min(img_h - 1, y))
         w = max(1, min(img_w - x, w))
         h = max(1, min(img_h - y, h))
+        right = min(img_w - 1, x + w - 1)
+        bottom = min(img_h - 1, y + h - 1)
         if privacy_enabled:
             region = rendered[y:y + h, x:x + w]
             if region.size:
@@ -191,18 +200,31 @@ def _draw_cached_detections(frame, cached_detections, box_color, privacy_enabled
                     rendered[y:y + h, x:x + w] = cv2.resize(
                         small, (w, h), interpolation=cv2.INTER_NEAREST
                     )
-        else:
-            cv2.rectangle(rendered, (x, y), (x + w, y + h), box_color, thickness)
+        cv2.rectangle(rendered, (x, y), (right, bottom), box_color, thickness)
         label = f"ID {item['track_id']}"
-        if item.get("confidence") is not None:
+        if show_confidence and item.get("confidence") is not None:
             label = f"{label} ({item['confidence'] * 100:.0f}%)"
+        (text_w, text_h), baseline = cv2.getTextSize(
+            label, cv2.FONT_HERSHEY_SIMPLEX, font_scale, max(1, thickness - 1)
+        )
+        label_y = max(text_h + 8, y - 6)
+        bg_top = max(0, label_y - text_h - 6)
+        label_x = x if x + text_w + 10 <= img_w else max(0, x - text_w - 10)
+        bg_right = min(img_w - 1, label_x + text_w + 10)
+        cv2.rectangle(
+            rendered,
+            (label_x, bg_top),
+            (bg_right, min(img_h - 1, label_y + baseline)),
+            box_color,
+            -1,
+        )
         cv2.putText(
             rendered,
             label,
-            (x, max(22, y - 8)),
+            (label_x + 5, label_y),
             cv2.FONT_HERSHEY_SIMPLEX,
             font_scale,
-            box_color if not privacy_enabled else (0, 255, 255),
+            (255, 255, 255),
             max(1, thickness - 1),
             cv2.LINE_AA,
         )
@@ -298,6 +320,7 @@ def run_video_processing_job(job_id):
     writer = None
     started_clock = time.perf_counter()
     max_faces = 0
+    current_face_count = 0
     total_face_detections = 0
     eye_detection_frames = 0
     smile_detection_frames = 0
@@ -390,12 +413,14 @@ def run_video_processing_job(job_id):
                         processing_mode=processing_mode,
                         small_face_mode=small_face_mode,
                         draw_hud=True,
+                        draw_privacy_boxes=True,
                     )
                     processed_frames_count += 1
                     face_count = stats["face_count"]
                     eye_count = stats["eye_count"]
                     smile_count = stats["smile_count"]
                     max_faces = max(max_faces, face_count)
+                    current_face_count = face_count
                     total_face_detections += face_count
                     eye_detection_frames += int(eye_count > 0)
                     smile_detection_frames += int(smile_count > 0)
@@ -441,12 +466,14 @@ def run_video_processing_job(job_id):
                             )
                         )
                 else:
+                    current_face_count = len(cached_detections)
                     rendered = _draw_cached_detections(
                         frame,
                         cached_detections,
                         processor.box_color,
                         privacy_enabled,
                         blur_mode,
+                        show_confidence=show_confidence,
                     )
 
                 if out_scale < 1.0:
@@ -472,6 +499,7 @@ def run_video_processing_job(job_id):
                         progress_percent=round(progress, 1),
                         processed_fps=round(current_frame / elapsed, 2),
                         max_faces=max_faces,
+                        current_face_count=current_face_count,
                         total_face_detections=total_face_detections,
                         eye_detection_frames=eye_detection_frames,
                         smile_detection_frames=smile_detection_frames,
@@ -537,6 +565,7 @@ def run_video_processing_job(job_id):
             source_fps=round(src_fps, 2),
             processed_fps=round(avg_fps, 2),
             max_faces=max_faces,
+            current_face_count=current_face_count,
             total_face_detections=total_face_detections,
             eye_detection_frames=eye_detection_frames,
             smile_detection_frames=smile_detection_frames,

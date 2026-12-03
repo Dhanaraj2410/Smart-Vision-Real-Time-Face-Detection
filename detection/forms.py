@@ -185,13 +185,15 @@ class VideoUploadForm(forms.Form):
     )
     confidence_threshold = forms.FloatField(
         required=False,
-        min_value=0.1,
-        max_value=0.99,
-        initial=cv_config.DEFAULT_UPLOAD_CONFIDENCE_THRESHOLD,
+        min_value=0.2,
+        max_value=0.9,
+        initial=cv_config.DEFAULT_VIDEO_CONFIDENCE_THRESHOLD,
     )
     min_face_size = forms.IntegerField(
-        required=False, min_value=16, max_value=400,
-        initial=cv_config.DEFAULT_UPLOAD_MIN_FACE_SIZE,
+        required=False,
+        min_value=8,
+        max_value=400,
+        initial=cv_config.DEFAULT_VIDEO_MIN_FACE_SIZE,
     )
     processing_mode = forms.ChoiceField(
         required=False,

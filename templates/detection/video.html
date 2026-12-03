@@ -35,16 +35,16 @@
         <div class="mb-3">
           <div class="d-flex justify-content-between small fw-semibold mb-1">
             <label for="vidConfidence">Confidence threshold</label>
-            <span class="font-mono" id="vidConfidenceValue">0.45</span>
+            <span class="font-mono" id="vidConfidenceValue">0.50</span>
           </div>
-          <input class="form-range" id="vidConfidence" type="range" min="0.20" max="0.95" step="0.05" value="0.45">
+          <input class="form-range" id="vidConfidence" type="range" min="0.20" max="0.90" step="0.05" value="0.50">
         </div>
         <div class="mb-3">
           <div class="d-flex justify-content-between small fw-semibold mb-1">
             <label for="vidMinFace">Min face size (px)</label>
-            <span class="font-mono" id="vidMinFaceValue">16</span>
+            <span class="font-mono" id="vidMinFaceValue">24</span>
           </div>
-          <input class="form-range" id="vidMinFace" type="range" min="16" max="200" step="4" value="16">
+          <input class="form-range" id="vidMinFace" type="range" min="8" max="200" step="4" value="24">
         </div>
         <div class="mb-3">
           <label class="form-label small fw-semibold" for="vidFrameSkip">Frame processing cadence</label>
@@ -111,6 +111,13 @@
       </div>
 
       <div class="video-stage d-none" id="videoPlayerStage">
+        <div class="d-flex align-items-center justify-content-between gap-2 flex-wrap mb-2">
+          <div class="btn-group btn-group-sm" role="group" aria-label="Video preview selection">
+            <button class="btn btn-outline-primary active" id="originalVideoPreviewBtn" type="button" aria-pressed="true">Original Video</button>
+            <button class="btn btn-outline-primary" id="processedVideoPreviewBtn" type="button" aria-pressed="false" disabled>Processed Video (Face Detection)</button>
+          </div>
+          <span class="small fw-semibold text-secondary" id="videoPreviewLabel">Original Video</span>
+        </div>
         <video id="videoPreviewPlayer" controls playsinline aria-label="Video preview player"></video>
       </div>
 
@@ -145,6 +152,10 @@
       <section class="workspace-panel">
         <h2 class="h6 fw-bold text-uppercase text-secondary mb-3">Video Telemetry</h2>
         <div class="live-metric-grid mb-3">
+          <div class="live-metric">
+            <span class="live-metric-label">Faces this frame</span>
+            <strong class="live-metric-value" id="vidCurrentFaces">0</strong>
+          </div>
           <div class="live-metric">
             <span class="live-metric-label">Max faces</span>
             <strong class="live-metric-value" id="vidMaxFaces">0</strong>
