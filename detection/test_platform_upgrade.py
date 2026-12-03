@@ -1,0 +1,382 @@
+from io import BytesIO, StringIO
+from pathlib import Path
+import tempfile
+import uuid
+from datetime import timedelta
+from unittest.mock import patch
+
+import cv2
+import numpy as np
+from PIL import Image
+from django.core.management import call_command
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import TestCase, override_settings
+from django.urls import reverse
+from django.utils import timezone
+
+from smart_vision.detector import (
+    FaceDetectorEngine,
+    YuNetFaceDetector,
+    assess_image_quality,
+)
+from .models import (
+    DetectionResult,
+    DetectionSession,
+    ImageProcessingRecord,
+    SavedRecording,
+    SavedScreenshot,
+    VideoProcessingJob,
+    VisitorIdentity,
+)
+from .streaming import StreamOptions
+from .video_pipeline import StreamingVideoWriter
+
+
+def _make_jpeg_bytes(width=320, height=240, color=(120, 160, 200), fmt="JPEG"):
+    buf = BytesIO()
+    Image.new("RGB", (width, height), color=color).save(buf, format=fmt)
+    return buf.getvalue()
+
+
+def _make_synthetic_mp4_bytes(width=160, height=120, frames=12, fps=12):
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        out_path = Path(tmp_dir) / "sample.mp4"
+        writer = StreamingVideoWriter(out_path, width, height, fps)
+        for i in range(frames):
+            frame = np.zeros((height, width, 3), dtype=np.uint8)
+            cv2.rectangle(frame, (20 + i * 2, 20), (80 + i * 2, 80), (200, 180, 140), -1)
+            writer.write(frame)
+        writer.close()
+        return out_path.read_bytes()
+
+
+class DetectorEngineTests(TestCase):
+    def test_yunet_loads_and_gracefully_falls_back_when_weights_missing(self):
+        engine = FaceDetectorEngine(preferred_model="yunet")
+        self.assertEqual(engine.active_model, "yunet")
+        self.assertTrue(engine.supports_confidence)
+
+        fallback_engine = FaceDetectorEngine(
+            preferred_model="yunet",
+            yunet_model_path="smart_vision/weights/does_not_exist.onnx",
+        )
+        self.assertEqual(fallback_engine.active_model, "haar")
+        self.assertIsNotNone(fallback_engine.fallback_reason)
+
+    def test_image_quality_assessment_reports_metrics(self):
+        dark_img = np.zeros((100, 100, 3), dtype=np.uint8)
+        quality = assess_image_quality(dark_img)
+        self.assertEqual(quality["quality_label"], "Challenging")
+        self.assertTrue(any("Low lighting" in w for w in quality["warnings"]))
+
+
+class ImageDetectionWorkflowTests(TestCase):
+    def setUp(self):
+        self.temp_media = tempfile.TemporaryDirectory()
+        self.media_override = override_settings(MEDIA_ROOT=self.temp_media.name)
+        self.media_override.enable()
+
+    def tearDown(self):
+        self.media_override.disable()
+        self.temp_media.cleanup()
+
+    def test_image_workspace_renders_and_landing_shows_three_modes(self):
+        home = self.client.get(reverse("dashboard:landing"))
+        self.assertEqual(home.status_code, 200)
+        self.assertContains(home, "Live Camera Detection")
+        self.assertContains(home, "Image Face Detection")
+        self.assertContains(home, "Video Face Detection")
+        self.assertContains(home, "Start Live Camera")
+        self.assertContains(home, "Upload Image")
+        self.assertContains(home, "Upload Video")
+
+        image_page = self.client.get(reverse("detection:image"))
+        self.assertEqual(image_page.status_code, 200)
+        self.assertContains(image_page, "Detect Faces")
+
+    def test_image_upload_rejects_invalid_extension_and_spoofed_content(self):
+        bad_ext = SimpleUploadedFile("script.txt", b"hello", content_type="text/plain")
+        resp1 = self.client.post(reverse("detection:detect_image_api"), {"image": bad_ext})
+        self.assertEqual(resp1.status_code, 400)
+
+        spoofed = SimpleUploadedFile("fake.jpg", b"not actually a jpeg", content_type="image/jpeg")
+        resp2 = self.client.post(reverse("detection:detect_image_api"), {"image": spoofed})
+        self.assertEqual(resp2.status_code, 400)
+
+    def test_multi_face_image_detection_download_csv_gallery_and_isolation(self):
+        fake_faces = np.array(
+            [
+                [30, 30, 80, 80, 50, 55, 85, 55, 68, 75, 55, 92, 82, 92, 0.94],
+                [160, 40, 70, 70, 180, 60, 205, 60, 192, 78, 182, 94, 204, 94, 0.87],
+            ],
+            dtype=np.float32,
+        )
+        img_bytes = _make_jpeg_bytes(320, 240, fmt="PNG")
+        upload = SimpleUploadedFile("group.png", img_bytes, content_type="image/png")
+
+        with patch.object(
+            YuNetFaceDetector,
+            "analyze",
+            return_value=[
+                {
+                    "box": (30, 30, 80, 80),
+                    "confidence": 0.94,
+                    "landmarks": [(50, 55), (85, 55), (68, 75), (55, 92), (82, 92)],
+                    "eyes": [(12, 18, 16, 12), (44, 18, 16, 12)],
+                    "smiles": [(20, 48, 36, 16)],
+                    "model": "yunet",
+                },
+                {
+                    "box": (160, 40, 70, 70),
+                    "confidence": 0.87,
+                    "landmarks": [(180, 60), (205, 60), (192, 78), (182, 94), (204, 94)],
+                    "eyes": [],
+                    "smiles": [],
+                    "model": "yunet",
+                },
+            ],
+        ):
+            response = self.client.post(
+                reverse("detection:detect_image_api"),
+                {
+                    "image": upload,
+                    "model_name": "yunet",
+                    "confidence_threshold": "0.60",
+                    "min_face_size": "40",
+                    "eyes_enabled": "on",
+                    "smiles_enabled": "on",
+                    "landmarks_enabled": "on",
+                    "show_confidence": "on",
+                    "include_crops": "on",
+                },
+            )
+
+        self.assertEqual(response.status_code, 201, response.content)
+        payload = response.json()
+        self.assertEqual(payload["stats"]["face_count"], 2)
+        self.assertEqual(payload["stats"]["eye_count"], 2)
+        self.assertEqual(payload["stats"]["smile_count"], 1)
+        self.assertEqual(len(payload["detections"]), 2)
+        self.assertEqual(len(payload["crops"]), 2)
+        self.assertEqual(
+            DetectionResult.objects.filter(image_record__record_id=payload["record_id"]).count(),
+            2,
+        )
+
+        # Annotated result & download work for owning visitor
+        res_view = self.client.get(payload["image_url"])
+        self.assertEqual(res_view.status_code, 200)
+        res_view.close()
+        dl_view = self.client.get(payload["download_url"])
+        self.assertEqual(dl_view.status_code, 200)
+        self.assertIn("attachment;", dl_view["Content-Disposition"])
+        dl_view.close()
+
+        # CSV export works
+        csv_view = self.client.get(payload["csv_url"])
+        self.assertEqual(csv_view.status_code, 200)
+        self.assertIn("0.9400", csv_view.content.decode("utf-8"))
+
+        # Not in Gallery before explicit save
+        self.assertEqual(SavedScreenshot.objects.count(), 0)
+
+        # Other anonymous visitor cannot access, download, or save
+        other_client = self.client_class()
+        self.assertEqual(other_client.get(payload["image_url"]).status_code, 404)
+        self.assertEqual(other_client.get(payload["download_url"]).status_code, 404)
+        self.assertEqual(other_client.post(payload["save_url"]).status_code, 404)
+
+        # Explicit save adds to Gallery
+        save_resp = self.client.post(payload["save_url"])
+        self.assertEqual(save_resp.status_code, 201)
+        self.assertEqual(SavedScreenshot.objects.filter(source_mode="image").count(), 1)
+
+        # Clear temp removes temporary file cleanly
+        clear_resp = self.client.post(payload["clear_url"])
+        self.assertEqual(clear_resp.status_code, 200)
+        self.assertEqual(self.client.get(payload["image_url"]).status_code, 404)
+
+
+class VideoDetectionWorkflowTests(TestCase):
+    def setUp(self):
+        self.temp_media = tempfile.TemporaryDirectory()
+        self.media_override = override_settings(
+            MEDIA_ROOT=self.temp_media.name,
+            CELERY_TASK_ALWAYS_EAGER=True,
+            VIDEO_TASK_BACKEND="local",
+        )
+        self.media_override.enable()
+
+    def tearDown(self):
+        self.media_override.disable()
+        self.temp_media.cleanup()
+
+    def test_video_workspace_and_upload_validation(self):
+        page = self.client.get(reverse("detection:video"))
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "Start Video Detection")
+
+        bad_video = SimpleUploadedFile("bad.mp4", b"not a valid mp4", content_type="video/mp4")
+        resp = self.client.post(reverse("detection:create_video_job"), {"video": bad_video})
+        self.assertEqual(resp.status_code, 400)
+
+    def test_video_processing_end_to_end_download_csv_save_and_isolation(self):
+        mp4_bytes = _make_synthetic_mp4_bytes(width=160, height=120, frames=8, fps=8)
+        upload = SimpleUploadedFile("clip.mp4", mp4_bytes, content_type="video/mp4")
+
+        with patch.object(
+            YuNetFaceDetector,
+            "analyze",
+            return_value=[
+                {
+                    "box": (25, 25, 50, 50),
+                    "confidence": 0.91,
+                    "landmarks": [(35, 40), (55, 40), (45, 50), (38, 60), (52, 60)],
+                    "eyes": [],
+                    "smiles": [],
+                    "model": "yunet",
+                }
+            ],
+        ):
+            create_resp = self.client.post(
+                reverse("detection:create_video_job"),
+                {
+                    "video": upload,
+                    "model_name": "yunet",
+                    "frame_skip": "2",
+                    "confidence_threshold": "0.60",
+                    "min_face_size": "30",
+                    "privacy_enabled": "on",
+                },
+            )
+
+        self.assertEqual(create_resp.status_code, 201, create_resp.content)
+        job_id = create_resp.json()["job_id"]
+
+        status_resp = self.client.get(reverse("detection:video_job_status", args=(job_id,)))
+        self.assertEqual(status_resp.status_code, 200)
+        status_data = status_resp.json()
+        self.assertEqual(status_data["status"], "completed")
+        self.assertEqual(status_data["progress_percent"], 100.0)
+        self.assertGreaterEqual(status_data["total_frames"], 8)
+        self.assertEqual(status_data["max_faces"], 1)
+
+        job = VideoProcessingJob.objects.get(job_id=job_id)
+        # Input upload must be cleaned up automatically
+        self.assertEqual(job.input_path, "")
+        self.assertTrue((Path(self.temp_media.name) / job.output_path).is_file())
+
+        # Download & preview work for owner, 404 for another visitor
+        preview_resp = self.client.get(status_data["preview_url"])
+        self.assertEqual(preview_resp.status_code, 200)
+        preview_resp.close()
+        download_resp = self.client.get(status_data["download_url"])
+        self.assertEqual(download_resp.status_code, 200)
+        self.assertIn("attachment;", download_resp["Content-Disposition"])
+        download_resp.close()
+
+        other_client = self.client_class()
+        self.assertEqual(
+            other_client.get(create_resp.json()["status_url"]).status_code, 404
+        )
+        self.assertEqual(other_client.get(status_data["download_url"]).status_code, 404)
+
+        # CSV export
+        csv_resp = self.client.get(status_data["csv_url"])
+        self.assertEqual(csv_resp.status_code, 200)
+        self.assertIn("clip.mp4", csv_resp.content.decode("utf-8"))
+
+        # Not saved to Gallery unless requested
+        self.assertEqual(SavedRecording.objects.count(), 0)
+        save_resp = self.client.post(status_data["save_url"])
+        self.assertEqual(save_resp.status_code, 201)
+        self.assertEqual(SavedRecording.objects.filter(source_mode="video").count(), 1)
+
+        # Clear temporary job video
+        clear_resp = self.client.post(reverse("detection:clear_video_job", args=(job_id,)))
+        self.assertEqual(clear_resp.status_code, 200)
+        job.refresh_from_db()
+        self.assertEqual(job.output_path, "")
+
+    def test_video_job_pause_resume_and_cancel_controls(self):
+        visitor = VisitorIdentity.objects.create(visitor_id=uuid.uuid4())
+        session = DetectionSession.objects.create(visitor=visitor, mode="video")
+        job = VideoProcessingJob.objects.create(
+            visitor=visitor,
+            session=session,
+            original_filename="queued.mp4",
+            video_format="mp4",
+            status=VideoProcessingJob.Status.PROCESSING,
+        )
+        # Set signed visitor cookie on client
+        from .tests import set_visitor_cookie
+
+        set_visitor_cookie(self.client, visitor.visitor_id)
+
+        pause_resp = self.client.post(reverse("detection:pause_video_job", args=(job.job_id,)))
+        self.assertEqual(pause_resp.status_code, 200)
+        self.assertEqual(pause_resp.json()["status"], "paused")
+
+        resume_resp = self.client.post(reverse("detection:resume_video_job", args=(job.job_id,)))
+        self.assertEqual(resume_resp.status_code, 200)
+        self.assertEqual(resume_resp.json()["status"], "processing")
+
+        cancel_resp = self.client.post(reverse("detection:cancel_video_job", args=(job.job_id,)))
+        self.assertEqual(cancel_resp.status_code, 200)
+        self.assertEqual(cancel_resp.json()["status"], "cancelled")
+
+    def test_cleanup_expired_media_removes_expired_temp_files(self):
+        visitor = VisitorIdentity.objects.create(visitor_id=uuid.uuid4())
+        session = DetectionSession.objects.create(
+            visitor=visitor, mode="image", status=DetectionSession.Status.COMPLETED
+        )
+        temp_img = Path(self.temp_media.name) / "temp_images" / "old.jpg"
+        temp_img.parent.mkdir(parents=True, exist_ok=True)
+        temp_img.write_bytes(_make_jpeg_bytes())
+
+        rec = ImageProcessingRecord.objects.create(
+            visitor=visitor,
+            session=session,
+            original_filename="old.jpg",
+            image_format="JPEG",
+            temp_annotated_path="temp_images/old.jpg",
+        )
+        ImageProcessingRecord.objects.filter(pk=rec.pk).update(
+            created_at=timezone.now() - timedelta(hours=48)
+        )
+
+        out = StringIO()
+        call_command("cleanup_expired_media", include_temp=True, execute=True, stdout=out)
+        self.assertFalse(temp_img.exists())
+        self.assertIn("1 temp image(s)", out.getvalue())
+
+
+class LiveStreamOptionsAndDashboardTests(TestCase):
+    def test_stream_options_validates_extended_detector_controls(self):
+        options = StreamOptions()
+        accepted = options.update(
+            {
+                "type": "settings",
+                "model_name": "haar",
+                "confidence_threshold": 0.75,
+                "min_face_size": 60,
+                "blur_mode": "gaussian",
+                "box_color": "indigo",
+                "landmarks_enabled": True,
+                "show_confidence": False,
+            }
+        )
+        self.assertTrue(accepted)
+        self.assertEqual(options.model_name, "haar")
+        self.assertEqual(options.confidence_threshold, 0.75)
+        self.assertEqual(options.min_face_size, 60)
+        self.assertEqual(options.blur_mode, "gaussian")
+        self.assertTrue(options.landmarks_enabled)
+        self.assertFalse(options.show_confidence)
+
+    def test_dashboard_tracks_image_and_video_counts(self):
+        resp = self.client.get(reverse("dashboard:home"))
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("image_count", resp.context)
+        self.assertIn("video_count", resp.context)
+        self.assertIn("mode_chart_data", resp.context)

@@ -1,0 +1,44 @@
+import unittest
+
+import numpy as np
+
+from smart_vision.detector import FaceDetectorEngine, assess_image_quality
+from smart_vision.tracker import FaceTracker
+from detection.processing import VisionFrameProcessor
+
+
+class EngineAndTrackerTests(unittest.TestCase):
+    def test_face_tracker_preserves_ids_across_brief_occlusion(self):
+        tracker = FaceTracker(max_distance=80, max_disappeared=2)
+        first = tracker.update([(20, 20, 60, 60)])
+        self.assertEqual(first[0], 1)
+
+        # Face missing for 1 frame
+        self.assertEqual(tracker.update([]), {})
+        # Reappears nearby -> keeps ID 1
+        reappeared = tracker.update([(24, 22, 60, 60)])
+        self.assertEqual(reappeared[0], 1)
+
+    def test_processor_highres_handles_gaussian_blur_and_color_presets(self):
+        engine = FaceDetectorEngine(preferred_model="haar")
+        processor = VisionFrameProcessor(
+            detector=engine,
+            box_color="indigo",
+            blur_mode="gaussian",
+        )
+        frame = np.full((180, 240, 3), 128, dtype=np.uint8)
+        rendered, stats = processor.process_highres(frame, privacy_enabled=True)
+        self.assertEqual(rendered.shape, frame.shape)
+        self.assertEqual(stats["model_used"], "haar")
+        self.assertGreaterEqual(stats["processing_time_ms"], 0.0)
+
+    def test_quality_check_returns_expected_keys(self):
+        frame = np.random.default_rng(42).integers(0, 255, (120, 160, 3), dtype=np.uint8)
+        quality = assess_image_quality(frame)
+        self.assertIn("sharpness", quality)
+        self.assertIn("brightness", quality)
+        self.assertIn("quality_label", quality)
+
+
+if __name__ == "__main__":
+    unittest.main()

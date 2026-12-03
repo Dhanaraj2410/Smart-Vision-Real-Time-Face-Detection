@@ -463,7 +463,7 @@ def save_image_to_gallery(request, record_id):
                 }
             )
 
-    with abs_path.open("rb") as fh:
+    with abs_path.open("rb") as source:
         screenshot = SavedScreenshot(
             visitor=record.visitor,
             session=record.session,
@@ -473,11 +473,12 @@ def save_image_to_gallery(request, record_id):
         )
         screenshot.image.save(
             f"image-{record.record_id}{abs_path.suffix}",
-            File(fh),
+            File(source),
             save=False,
         )
-        screenshot.full_clean()
-        screenshot.save()
+    screenshot.full_clean()
+    screenshot.save()
+    screenshot.image.close()
 
     record.is_saved = True
     record.save(update_fields=["is_saved"])
@@ -850,7 +851,7 @@ def save_video_job_to_gallery(request, job_id):
             )
 
     duration = max(1, int(round(job.duration_seconds or 1)))
-    with abs_path.open("rb") as fh:
+    with abs_path.open("rb") as source:
         recording = SavedRecording(
             visitor=job.visitor,
             session=job.session,
@@ -861,11 +862,12 @@ def save_video_job_to_gallery(request, job_id):
         )
         recording.video.save(
             f"video-{job.job_id}.mp4",
-            File(fh),
+            File(source),
             save=False,
         )
-        recording.full_clean()
-        recording.save()
+    recording.full_clean()
+    recording.save()
+    recording.video.close()
 
     job.is_saved = True
     job.save(update_fields=["is_saved"])

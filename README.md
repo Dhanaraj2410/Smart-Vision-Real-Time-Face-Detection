@@ -47,7 +47,7 @@ A computer-vision application with both a standalone Python/OpenCV desktop mode 
 - `detection/` contains signed visitor identity handling, session/media models, upload validation, the OpenCV frame processor and the `aiortc` WebRTC peer lifecycle.
 - `dashboard/` provides visitor-scoped metrics and recent activity.
 - `templates/` and `static/` contain the responsive Django UI and browser WebRTC client.
-- `accounts/tests.py` and `detection/tests.py` contain Django tests; `tests/` contains desktop unit tests. WebRTC integration uses a synthetic source, so no physical webcam is required for tests.
+- `accounts/tests.py`, `detection/tests.py`, and `detection/test_platform_upgrade.py` contain Django tests; `tests/` contains desktop engine, analytics, and tracking unit tests. WebRTC integration uses a synthetic source, so no physical webcam is required for tests.
 
 ### Video flow
 
@@ -79,6 +79,7 @@ smart_vision_project/
 ├── accounts/
 ├── dashboard/
 ├── detection/
+│   └── test_platform_upgrade.py
 ├── smart_vision/
 │   ├── __init__.py
 │   ├── app.py
@@ -89,6 +90,7 @@ smart_vision_project/
 │
 ├── tests/
 │   ├── test_analytics.py
+│   ├── test_engine.py
 │   └── test_tracker.py
 ├── templates/
 ├── static/
