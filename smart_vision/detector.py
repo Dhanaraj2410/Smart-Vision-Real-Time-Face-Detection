@@ -246,18 +246,22 @@ class YuNetFaceDetector(FeatureAnalyzerMixin, BaseFaceDetector):
             rx, ry, rw, rh = row[:4]
             x = max(0, int(round(float(rx))))
             y = max(0, int(round(float(ry))))
-            w = max(1, min(width - x, int(round(float(rw)))))
-            h = max(1, min(height - y, int(round(float(rh)))))
+            right = min(width, int(round(float(rx + rw))))
+            bottom = min(height, int(round(float(ry + rh))))
+            if right <= x or bottom <= y:
+                continue
+            w = right - x
+            h = bottom - y
             if w < min_dim or h < min_dim:
                 continue
 
             confidence = float(row[14]) if len(row) > 14 else float(row[-1])
             landmarks = [
-                (int(round(float(row[4]))), int(round(float(row[5])))),
-                (int(round(float(row[6]))), int(round(float(row[7])))),
-                (int(round(float(row[8]))), int(round(float(row[9])))),
-                (int(round(float(row[10]))), int(round(float(row[11])))),
-                (int(round(float(row[12]))), int(round(float(row[13])))),
+                (
+                    max(0, min(width - 1, int(round(float(row[index]))))),
+                    max(0, min(height - 1, int(round(float(row[index + 1]))))),
+                )
+                for index in (4, 6, 8, 10, 12)
             ]
             eyes, smiles = (
                 self._detect_face_features(

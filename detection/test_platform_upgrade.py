@@ -1,6 +1,7 @@
 from io import BytesIO, StringIO
 from pathlib import Path
 import tempfile
+import threading
 import uuid
 from datetime import timedelta
 from unittest.mock import patch
@@ -55,6 +56,42 @@ def _make_synthetic_mp4_bytes(width=160, height=120, frames=12, fps=12):
 
 
 class DetectorEngineTests(TestCase):
+    def test_yunet_clips_boxes_and_discards_fully_outside_faces(self):
+        class FakeYuNet:
+            def setInputSize(self, _size):
+                pass
+
+            def setScoreThreshold(self, _threshold):
+                pass
+
+            def detect(self, _frame):
+                rows = np.array(
+                    [
+                        [-20, -20, 5, 5, *([0] * 10), 0.9],
+                        [-5, -3, 30, 25, -1, -2, 20, 5, 10, 10, 3, 18, 19, 19, 0.9],
+                    ],
+                    dtype=np.float32,
+                )
+                return None, rows
+
+        detector = YuNetFaceDetector.__new__(YuNetFaceDetector)
+        detector._lock = threading.Lock()
+        detector._detector = FakeYuNet()
+
+        results = detector.analyze(
+            np.zeros((32, 32, 3), dtype=np.uint8),
+            detect_eyes=False,
+            detect_smiles=False,
+            min_face_size=16,
+        )
+
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]["box"], (0, 0, 25, 22))
+        self.assertEqual(
+            results[0]["landmarks"],
+            [(0, 0), (20, 5), (10, 10), (3, 18), (19, 19)],
+        )
+
     def test_yunet_loads_and_gracefully_falls_back_when_weights_missing(self):
         engine = FaceDetectorEngine(preferred_model="yunet")
         self.assertEqual(engine.active_model, "yunet")
