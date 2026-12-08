@@ -208,6 +208,31 @@ class EngineAndTrackerTests(unittest.TestCase):
 
         self.assertEqual([item["index"] for item in crops], [1])
         self.assertEqual(crops[0]["image"].shape, (7, 6, 3))
+        self.assertFalse(crops[0]["aligned"])
+
+    def test_extract_face_crops_aligns_tilted_face_using_eye_landmarks(self):
+        frame = np.full((120, 120, 3), 64, dtype=np.uint8)
+        crops = extract_face_crops(
+            frame,
+            [
+                {
+                    "box": (30, 30, 50, 50),
+                    "landmarks": [(42, 48), (68, 56), (55, 62), (45, 72), (65, 72)],
+                },
+                {
+                    "box": (10, 10, 20, 20),
+                    "landmarks": [],
+                },
+            ],
+            padding_ratio=0.1,
+            align=True,
+        )
+
+        self.assertEqual(len(crops), 2)
+        self.assertTrue(crops[0]["aligned"])
+        self.assertFalse(crops[1]["aligned"])
+        self.assertGreater(crops[0]["image"].shape[0], 0)
+        self.assertGreater(crops[0]["image"].shape[1], 0)
 
 
 if __name__ == "__main__":

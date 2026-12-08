@@ -403,8 +403,51 @@ def assess_image_quality(frame):
     }
 
 
-def extract_face_crops(frame, results, padding_ratio=0.15, max_crops=12):
-    """Return tightly padded BGR crops for detected faces."""
+def align_face(frame, box, landmarks, padding_ratio=0.15):
+    """Rotate frame around the eye midpoint so detected eyes lie horizontally."""
+    if frame is None or not frame.size or not landmarks or len(landmarks) < 2:
+        return None
+    try:
+        x, y, w, h = (int(value) for value in box)
+    except (TypeError, ValueError):
+        return None
+    if w <= 0 or h <= 0:
+        return None
+
+    right_eye, left_eye = landmarks[0], landmarks[1]
+    dx = float(left_eye[0] - right_eye[0])
+    dy = float(left_eye[1] - right_eye[1])
+    if abs(dx) < 1e-3 and abs(dy) < 1e-3:
+        return None
+
+    angle = float(np.degrees(np.arctan2(dy, dx)))
+    eye_center = (
+        (float(right_eye[0]) + float(left_eye[0])) / 2.0,
+        (float(right_eye[1]) + float(left_eye[1])) / 2.0,
+    )
+    img_h, img_w = frame.shape[:2]
+    matrix = cv2.getRotationMatrix2D(eye_center, angle, 1.0)
+    rotated = cv2.warpAffine(
+        frame,
+        matrix,
+        (img_w, img_h),
+        flags=cv2.INTER_LINEAR,
+        borderMode=cv2.BORDER_REFLECT_101,
+    )
+    pad_x = int(w * padding_ratio)
+    pad_y = int(h * padding_ratio)
+    x0 = max(0, x - pad_x)
+    y0 = max(0, y - pad_y)
+    x1 = max(0, min(img_w, x + w + pad_x))
+    y1 = max(0, min(img_h, y + h + pad_y))
+    if x0 >= x1 or y0 >= y1:
+        return None
+    crop = rotated[y0:y1, x0:x1]
+    return crop if crop.size else None
+
+
+def extract_face_crops(frame, results, padding_ratio=0.15, max_crops=12, align=False):
+    """Return tightly padded BGR crops (optionally eye-aligned) for detected faces."""
     if frame is None or not frame.size:
         return []
     img_h, img_w = frame.shape[:2]
@@ -416,6 +459,14 @@ def extract_face_crops(frame, results, padding_ratio=0.15, max_crops=12):
             continue
         if w <= 0 or h <= 0:
             continue
+        aligned_crop = None
+        if align and item.get("landmarks"):
+            aligned_crop = align_face(
+                frame, (x, y, w, h), item["landmarks"], padding_ratio=padding_ratio
+            )
+        if aligned_crop is not None:
+            crops.append({"index": index, "image": aligned_crop, "aligned": True})
+            continue
         pad_x = int(w * padding_ratio)
         pad_y = int(h * padding_ratio)
         x0 = max(0, x - pad_x)
@@ -426,5 +477,5 @@ def extract_face_crops(frame, results, padding_ratio=0.15, max_crops=12):
             continue
         crop = frame[y0:y1, x0:x1]
         if crop.size:
-            crops.append({"index": index, "image": crop})
+            crops.append({"index": index, "image": crop, "aligned": False})
     return crops
