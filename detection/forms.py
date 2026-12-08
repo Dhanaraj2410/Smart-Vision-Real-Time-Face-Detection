@@ -169,6 +169,7 @@ class ImageDetectionForm(forms.Form):
     privacy_enabled = forms.BooleanField(required=False)
     show_confidence = forms.BooleanField(required=False)
     include_crops = forms.BooleanField(required=False)
+    align_crops = forms.BooleanField(required=False)
 
     def clean_image(self):
         image = self.cleaned_data["image"]

@@ -197,6 +197,7 @@
     if (document.getElementById("imgSmiles").checked) form.append("smiles_enabled", "on");
     if (document.getElementById("imgPrivacy").checked) form.append("privacy_enabled", "on");
     if (document.getElementById("imgCrops").checked) form.append("include_crops", "on");
+    if (document.getElementById("imgAlignCrops")?.checked) form.append("align_crops", "on");
 
     try {
       const response = await fetch("/detect/api/images/detect/", {
@@ -255,12 +256,16 @@
       const cropsGrid = document.getElementById("faceCropsGrid");
       cropsGrid.innerHTML = "";
       (data.crops || []).forEach((crop) => {
+        const link = document.createElement("a");
+        link.href = crop.data_url;
+        link.download = `face-id-${crop.track_id}.jpg`;
+        link.title = `Download Face ID ${crop.track_id}${crop.aligned ? " (aligned)" : ""}`;
         const img = document.createElement("img");
         img.src = crop.data_url;
         img.className = "face-crop-thumb";
         img.alt = `Face crop ID ${crop.track_id}`;
-        img.title = `Face ID ${crop.track_id}`;
-        cropsGrid.appendChild(img);
+        link.appendChild(img);
+        cropsGrid.appendChild(link);
       });
 
       downloadBtn.href = data.download_url;

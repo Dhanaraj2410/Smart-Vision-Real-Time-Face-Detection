@@ -204,6 +204,7 @@ def detect_image_api(request):
         else bool(form.cleaned_data.get("show_confidence"))
     )
     include_crops = bool(form.cleaned_data.get("include_crops"))
+    align_crops = bool(form.cleaned_data.get("align_crops"))
 
     try:
         bgr_image = _decode_uploaded_image_bgr(upload)
@@ -272,8 +273,14 @@ def detect_image_api(request):
 
     crops_payload = []
     if include_crops and not privacy_enabled and stats["detections"]:
-        raw_results = [{"box": tuple(d["box"])} for d in stats["detections"]]
-        for crop_item in extract_face_crops(bgr_image, raw_results):
+        raw_results = [
+            {
+                "box": tuple(d["box"]),
+                "landmarks": d.get("landmarks", []),
+            }
+            for d in stats["detections"]
+        ]
+        for crop_item in extract_face_crops(bgr_image, raw_results, align=align_crops):
             ok_crop, crop_buf = cv2.imencode(
                 ".jpg", crop_item["image"], [cv2.IMWRITE_JPEG_QUALITY, 90]
             )
@@ -283,6 +290,7 @@ def detect_image_api(request):
                     {
                         "track_id": det["track_id"],
                         "confidence": det["confidence"],
+                        "aligned": crop_item.get("aligned", False),
                         "data_url": (
                             "data:image/jpeg;base64,"
                             + base64.b64encode(crop_buf.tobytes()).decode("ascii")
