@@ -37,6 +37,13 @@ class PublicAccountRouteTests(TestCase):
         self.assertEqual(response.status_code, 503)
         self.assertEqual(response.json(), {"status": "unavailable"})
 
+    def test_readiness_check_returns_service_unavailable_when_media_unwritable(self):
+        with patch("config.urls.tempfile.NamedTemporaryFile", side_effect=OSError("read-only")):
+            response = self.client.get("/readyz/")
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json(), {"status": "unavailable"})
+
     def test_public_detection_and_information_pages_load_without_an_account(self):
         for path in (
             "/",

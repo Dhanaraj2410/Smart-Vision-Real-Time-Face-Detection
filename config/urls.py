@@ -1,5 +1,8 @@
 import logging
+from pathlib import Path
+import tempfile
 
+from django.conf import settings
 from django.contrib import admin
 from django.db import DatabaseError, connections
 from django.http import JsonResponse
@@ -26,6 +29,16 @@ def readiness_check(request):
     except DatabaseError:
         logger.exception("Readiness check could not reach the database.")
         return JsonResponse({"status": "unavailable"}, status=503)
+
+    try:
+        media_root = Path(settings.MEDIA_ROOT)
+        media_root.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=media_root, prefix=".readyz-", delete=True):
+            pass
+    except OSError:
+        logger.exception("Readiness check could not write to MEDIA_ROOT.")
+        return JsonResponse({"status": "unavailable"}, status=503)
+
     return JsonResponse({"status": "ok"})
 
 
