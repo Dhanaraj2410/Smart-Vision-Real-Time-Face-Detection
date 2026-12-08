@@ -775,3 +775,26 @@ class ProcessingHelpersTests(TestCase):
         self.assertEqual(processor.min_face_size, 8)
         processor.configure(min_face_size=1000)
         self.assertEqual(processor.min_face_size, 400)
+
+    def test_stream_options_propagates_draw_privacy_boxes_to_processor(self):
+        class SingleFaceDetector:
+            def analyze(self, frame, detect_eyes=True, detect_smiles=True):
+                return [{"box": (40, 40, 60, 60), "eyes": [], "smiles": []}]
+
+        processor = VisionFrameProcessor(detector=SingleFaceDetector())
+        options = StreamOptions()
+        accepted = options.update(
+            {
+                "type": "settings",
+                "draw_privacy_boxes": True,
+                "privacy_enabled": True,
+                "box_color": "#00ff00",
+            },
+            processor=processor,
+        )
+        self.assertTrue(accepted)
+        self.assertTrue(processor.draw_privacy_boxes)
+        frame = np.zeros((140, 140, 3), dtype=np.uint8)
+        rendered, _ = processor.process(frame, True, False, False, True)
+        # Green inner box border should be drawn on the bottom blurred face boundary
+        self.assertGreater(int(rendered[97:100, 70, 1].max()), 200)

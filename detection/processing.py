@@ -186,6 +186,7 @@ class VisionFrameProcessor:
         blur_mode="pixelate",
         landmarks_enabled=False,
         show_confidence=True,
+        draw_privacy_boxes=False,
     ):
         self.detector = detector or FaceDetectorEngine(preferred_model=model_name)
         self.tracker = FaceTracker()
@@ -196,6 +197,7 @@ class VisionFrameProcessor:
         self.blur_mode = blur_mode if blur_mode in {"pixelate", "gaussian"} else "pixelate"
         self.landmarks_enabled = bool(landmarks_enabled)
         self.show_confidence = bool(show_confidence)
+        self.draw_privacy_boxes = bool(draw_privacy_boxes)
         self._accepts_extended_args = self._check_extended_signature(self.detector)
 
     @staticmethod
@@ -218,6 +220,7 @@ class VisionFrameProcessor:
         blur_mode=None,
         landmarks_enabled=None,
         show_confidence=None,
+        draw_privacy_boxes=None,
     ):
         if model_name is not None and isinstance(self.detector, FaceDetectorEngine):
             self.detector.set_model(model_name)
@@ -233,6 +236,8 @@ class VisionFrameProcessor:
             self.landmarks_enabled = bool(landmarks_enabled)
         if show_confidence is not None:
             self.show_confidence = bool(show_confidence)
+        if draw_privacy_boxes is not None:
+            self.draw_privacy_boxes = bool(draw_privacy_boxes)
 
     @property
     def active_model(self):
@@ -421,6 +426,7 @@ class VisionFrameProcessor:
             face_ids,
             privacy_enabled=privacy_enabled,
             draw_hud=True,
+            draw_privacy_boxes=self.draw_privacy_boxes,
         )
         stats = {
             "face_count": len(results),

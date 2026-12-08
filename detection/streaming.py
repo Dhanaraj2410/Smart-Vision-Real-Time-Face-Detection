@@ -80,6 +80,7 @@ class StreamOptions:
         self.paused = False
         self.landmarks_enabled = False
         self.show_confidence = True
+        self.draw_privacy_boxes = False
         self.model_name = settings.DEFAULT_DETECTOR_MODEL
         self.confidence_threshold = config.DEFAULT_CONFIDENCE_THRESHOLD
         self.min_face_size = config.MIN_FACE_SIZE[0]
@@ -98,6 +99,7 @@ class StreamOptions:
             "paused",
             "landmarks_enabled",
             "show_confidence",
+            "draw_privacy_boxes",
         ):
             value = payload.get(key)
             if isinstance(value, bool):
@@ -132,6 +134,7 @@ class StreamOptions:
                 blur_mode=self.blur_mode,
                 landmarks_enabled=self.landmarks_enabled,
                 show_confidence=self.show_confidence,
+                draw_privacy_boxes=self.draw_privacy_boxes,
             )
         return True
 
