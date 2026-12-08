@@ -55,6 +55,7 @@ See [CHANGELOG.md](CHANGELOG.md) for release notes, including the lowered
 
 ## Architecture
 
+
 - `main.py` and `smart_vision/` preserve the optional standalone desktop application.
 - `manage.py` starts Django management commands; `config/` contains settings, URLs, ASGI and WSGI entry points.
 - `accounts/` preserves legacy user-profile data and admin support; it has no public signup or login routes.
