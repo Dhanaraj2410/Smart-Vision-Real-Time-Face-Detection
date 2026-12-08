@@ -48,6 +48,7 @@ A computer-vision application with both a standalone Python/OpenCV desktop mode 
 - Django admin, health endpoint, upload/session limits and WebRTC session capacity limits
 - `/healthz/` liveness probe and `/readyz/` database readiness probe
 
+
 ## Changelog
 
 See [CHANGELOG.md](CHANGELOG.md) for release notes, including the lowered
