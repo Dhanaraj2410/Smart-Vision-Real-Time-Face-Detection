@@ -61,6 +61,7 @@ See [CHANGELOG.md](CHANGELOG.md) for release notes, including the lowered
 - `dashboard/` provides visitor-scoped metrics and recent activity.
 - `templates/` and `static/` contain the responsive Django UI and browser WebRTC client.
 - `accounts/tests.py`, `detection/tests.py`, and `detection/test_platform_upgrade.py` contain Django tests; `tests/` contains desktop engine, analytics, and tracking unit tests. WebRTC integration uses a synthetic source, so no physical webcam is required for tests.
+  
 
 ### Video flow
 
