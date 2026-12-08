@@ -1,4 +1,4 @@
-# Smart Vision – Real-Time Face, Eye and Smile Detection System
+# Smart Vision – Real-Time Face, Eye and Smile Detection System   
 
 A computer-vision application with both a standalone Python/OpenCV desktop mode and a browser-based Django web application. The web app uses browser camera permission and WebRTC to send video to a server-side OpenCV pipeline; it does not open a server webcam.
 
