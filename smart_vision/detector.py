@@ -128,11 +128,11 @@ class VisionDetector(FeatureAnalyzerMixin, BaseFaceDetector):
             return []
 
         if isinstance(min_face_size, int):
-            min_size = (max(16, min_face_size), max(16, min_face_size))
+            min_size = (max(8, min_face_size), max(8, min_face_size))
         else:
             min_size = (
-                max(16, int(min_face_size[0])),
-                max(16, int(min_face_size[1])),
+                max(8, int(min_face_size[0])),
+                max(8, int(min_face_size[1])),
             )
 
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)

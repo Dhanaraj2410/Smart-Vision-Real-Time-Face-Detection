@@ -23,6 +23,18 @@ from smart_vision.detector import (
     YuNetFaceDetector,
     assess_image_quality,
 )
+from smart_vision.tracker import FaceTracker
+from smart_vision import config
+from .processing import (
+    VisionFrameProcessor,
+    _scale_detections,
+    _tile_starts,
+    _offset_detections,
+    _suppress_duplicate_detections,
+    _apply_privacy_blur,
+    draw_face_box,
+    resolve_box_color,
+)
 from .models import (
     DetectionResult,
     DetectionSession,
@@ -60,6 +72,60 @@ def _make_synthetic_mp4_bytes(width=160, height=120, frames=12, fps=12):
 
 
 class DetectorEngineTests(TestCase):
+    def test_scaled_box_maps_both_edges_before_rounding_dimensions(self):
+        detections = [{"box": (13, 17, 17, 19)}]
+
+        scaled = _scale_detections(detections, 1.5, 1.3)
+
+        self.assertEqual(scaled[0]["box"], (20, 22, 25, 25))
+
+    def test_balanced_profile_keeps_720p_input_at_native_resolution(self):
+        class RecordingDetector:
+            def __init__(self):
+                self.frame_shapes = []
+                self.options = None
+
+            def analyze(
+                self,
+                frame,
+                detect_eyes,
+                detect_smiles,
+                confidence_threshold,
+                min_face_size,
+            ):
+                self.frame_shapes.append(frame.shape[:2])
+                self.options = (
+                    detect_eyes,
+                    detect_smiles,
+                    confidence_threshold,
+                    min_face_size,
+                )
+                return []
+
+        detector = RecordingDetector()
+        processor = VisionFrameProcessor(detector, min_face_size=8)
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+
+        _, stats = processor.process_highres(
+            frame,
+            eyes_enabled=False,
+            smiles_enabled=False,
+            processing_mode="balanced",
+        )
+
+        self.assertEqual(detector.frame_shapes, [(720, 1280)])
+        self.assertEqual(detector.options, (False, False, 0.45, (8, 8)))
+        self.assertEqual(stats["face_count"], 0)
+
+    def test_face_tracker_keeps_ids_when_detection_order_changes(self):
+        tracker = FaceTracker()
+        first = tracker.update([(10, 10, 30, 30), (100, 10, 30, 30)])
+
+        reordered = tracker.update([(103, 11, 30, 30), (12, 11, 30, 30)])
+
+        self.assertEqual(first, {0: 1, 1: 2})
+        self.assertEqual(reordered, {0: 2, 1: 1})
+
     def test_yunet_clips_boxes_and_discards_fully_outside_faces(self):
         class FakeYuNet:
             def setInputSize(self, _size):
@@ -191,7 +257,7 @@ class ImageDetectionWorkflowTests(TestCase):
                     "processing_mode": "high_accuracy",
                     "small_face_mode": "true",
                     "confidence_threshold": "0.60",
-                    "min_face_size": "40",
+                    "min_face_size": "8",
                     "eyes_enabled": "on",
                     "smiles_enabled": "on",
                     "landmarks_enabled": "on",
@@ -372,10 +438,10 @@ class VideoDetectionWorkflowTests(TestCase):
             )
             analyze_mock.assert_called()
             self.assertEqual(
-                analyze_mock.call_args.kwargs["confidence_threshold"], 0.50
+                analyze_mock.call_args.kwargs["confidence_threshold"], 0.45
             )
             self.assertEqual(
-                analyze_mock.call_args.kwargs["min_face_size"], (24, 24)
+                analyze_mock.call_args.kwargs["min_face_size"], (8, 8)
             )
 
         self.assertEqual(create_resp.status_code, 201, create_resp.content)
@@ -397,8 +463,8 @@ class VideoDetectionWorkflowTests(TestCase):
         job = VideoProcessingJob.objects.get(job_id=job_id)
         self.assertEqual(job.settings_json["processing_mode"], "fast")
         self.assertFalse(job.settings_json["small_face_mode"])
-        self.assertEqual(job.confidence_threshold, 0.50)
-        self.assertEqual(job.min_face_size, 24)
+        self.assertEqual(job.confidence_threshold, 0.45)
+        self.assertEqual(job.min_face_size, 8)
         # Input upload must be cleaned up automatically
         self.assertEqual(job.input_path, "")
         output_path = Path(self.temp_media.name) / job.output_path
@@ -421,6 +487,12 @@ class VideoDetectionWorkflowTests(TestCase):
                 f"from blurred face interior {face_interior_pixel.tolist()}",
             )
             self.assertGreater(border_pixel[0], border_pixel[2])
+            border_strip = annotated_frame[35:46, 25]
+            visible_box_pixels = np.count_nonzero(
+                (border_strip[:, 0] > 100)
+                & (border_strip[:, 0] > border_strip[:, 2] + 40)
+            )
+            self.assertGreaterEqual(visible_box_pixels, 4)
 
         # Download & preview work for owner, 404 for another visitor
         preview_resp = self.client.get(status_data["preview_url"])
@@ -598,11 +670,19 @@ class VideoDetectionWorkflowTests(TestCase):
 
 
 class LiveStreamOptionsAndDashboardTests(TestCase):
-    def test_live_camera_detection_defaults_remain_unchanged(self):
+    def test_live_camera_defaults_allow_small_low_confidence_faces(self):
         options = StreamOptions()
 
-        self.assertEqual(options.confidence_threshold, 0.60)
-        self.assertEqual(options.min_face_size, 40)
+        self.assertEqual(options.confidence_threshold, 0.45)
+        self.assertEqual(options.min_face_size, 8)
+
+        options.update(
+            {
+                "type": "settings",
+                "min_face_size": 8,
+            }
+        )
+        self.assertEqual(options.min_face_size, 8)
 
     def test_live_workspace_exposes_camera_device_selection(self):
         response = self.client.get("/detect/live/")
@@ -639,3 +719,59 @@ class LiveStreamOptionsAndDashboardTests(TestCase):
         self.assertIn("image_count", resp.context)
         self.assertIn("video_count", resp.context)
         self.assertIn("mode_chart_data", resp.context)
+
+
+class ProcessingHelpersTests(TestCase):
+    def test_draw_face_box_draws_black_outline_and_color_fill(self):
+        frame = np.zeros((40, 60, 3), dtype=np.uint8)
+        draw_face_box(frame, 10, 10, 20, 30, (255, 0, 0))
+
+        self.assertTrue(np.array_equal(frame[11, 15], [255, 0, 0]))
+        self.assertTrue(np.array_equal(frame[15, 14], [0, 0, 0]))
+
+    def test_suppress_duplicate_detections_removes_overlapping_boxes(self):
+        results = [
+            {"box": (10, 10, 20, 20), "confidence": 0.9},
+            {"box": (14, 14, 20, 20), "confidence": 0.8},
+            {"box": (100, 100, 20, 20), "confidence": 0.7},
+        ]
+        kept = _suppress_duplicate_detections(results)
+
+        self.assertEqual(len(kept), 2)
+        self.assertEqual(kept[0]["box"], (10, 10, 20, 20))
+        self.assertEqual(kept[1]["box"], (100, 100, 20, 20))
+
+    def test_scale_detections_identity_and_rounding(self):
+        results = [{"box": (13, 17, 17, 19)}]
+
+        self.assertEqual(_scale_detections(results, 1.0, 1.0), results)
+        scaled = _scale_detections(results, 1.5, 1.3)
+        self.assertEqual(scaled[0]["box"], (20, 22, 25, 25))
+        self.assertEqual(scaled[0].get("landmarks"), [])
+
+    def test_apply_privacy_blur_returns_empty_region_unchanged(self):
+        region = np.zeros((0, 0), dtype=np.uint8)
+        self.assertTrue(np.array_equal(_apply_privacy_blur(region, 0, 0), region))
+
+    def test_tile_starts_returns_single_start_when_frame_smaller_than_tile(self):
+        self.assertEqual(_tile_starts(400, 1280, 0.20), [0])
+
+    def test_tile_starts_covers_full_length_with_final_tile(self):
+        self.assertEqual(_tile_starts(2000, 1280, 0.20), [0, 720])
+
+    def test_offset_detections_shifts_boxes_by_tile_origin(self):
+        results = [{"box": (10, 10, 20, 20)}]
+        offset = _offset_detections(results, 100, 200)
+
+        self.assertEqual(offset[0]["box"], (110, 210, 20, 20))
+
+    def test_resolve_box_color_returns_preset_and_hex(self):
+        self.assertEqual(resolve_box_color("sky"), config.BOX_COLOR_PRESETS["sky"][1])
+        self.assertEqual(resolve_box_color("#ff0000"), (0, 0, 255))
+
+    def test_processor_configure_clamps_min_face_size(self):
+        processor = VisionFrameProcessor(min_face_size=100)
+        processor.configure(min_face_size=4)
+        self.assertEqual(processor.min_face_size, 8)
+        processor.configure(min_face_size=1000)
+        self.assertEqual(processor.min_face_size, 400)

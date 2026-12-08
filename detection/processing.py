@@ -11,7 +11,7 @@ from smart_vision.tracker import FaceTracker
 logger = logging.getLogger(__name__)
 
 PROCESSING_PROFILES = {
-    "balanced": {"max_detect_dim": 960, "tile_size": 1280, "tile_overlap": 0.20},
+    "balanced": {"max_detect_dim": 1280, "tile_size": 1280, "tile_overlap": 0.20},
     "high_accuracy": {
         "max_detect_dim": 1280,
         "tile_size": 768,
@@ -41,6 +41,14 @@ def resolve_box_color(color_key_or_hex):
     return config.BOX_COLOR_PRESETS[config.DEFAULT_BOX_COLOR_KEY][1]
 
 
+def draw_face_box(frame, x, y, width, height, color):
+    thickness = max(4, min(8, int(round(min(width, height) / 10.0))))
+    start = (x, y)
+    end = (x + width - 1, y + height - 1)
+    cv2.rectangle(frame, start, end, (0, 0, 0), thickness + 4, cv2.LINE_AA)
+    cv2.rectangle(frame, start, end, color, thickness, cv2.LINE_AA)
+
+
 def _apply_privacy_blur(region, width, height, blur_mode="pixelate"):
     if not region.size or width < 1 or height < 1:
         return region
@@ -65,6 +73,10 @@ def _scale_detections(results, scale_x, scale_y):
     scaled = []
     for item in results:
         x, y, w, h = item["box"]
+        left = int(round(x * scale_x))
+        top = int(round(y * scale_y))
+        right = int(round((x + w) * scale_x))
+        bottom = int(round((y + h) * scale_y))
         landmarks = [
             (int(round(lx * scale_x)), int(round(ly * scale_y)))
             for (lx, ly) in item.get("landmarks", [])
@@ -91,10 +103,10 @@ def _scale_detections(results, scale_x, scale_y):
             {
                 **item,
                 "box": (
-                    int(round(x * scale_x)),
-                    int(round(y * scale_y)),
-                    max(1, int(round(w * scale_x))),
-                    max(1, int(round(h * scale_y))),
+                    left,
+                    top,
+                    max(1, right - left),
+                    max(1, bottom - top),
                 ),
                 "landmarks": landmarks,
                 "eyes": eyes,
@@ -212,7 +224,7 @@ class VisionFrameProcessor:
         if confidence_threshold is not None:
             self.confidence_threshold = max(0.1, min(0.99, float(confidence_threshold)))
         if min_face_size is not None:
-            self.min_face_size = max(16, min(400, int(min_face_size)))
+            self.min_face_size = max(8, min(400, int(min_face_size)))
         if box_color is not None:
             self.box_color = resolve_box_color(box_color)
         if blur_mode in {"pixelate", "gaussian"}:
@@ -259,14 +271,24 @@ class VisionFrameProcessor:
         thickness = max(3, min(4, int(round(img_w / 480.0))))
         structured = []
 
+        if draw_hud:
+            cv2.putText(
+                rendered,
+                f"Faces: {len(results)}  FPS: {self.fps:.1f}",
+                (12, 28),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.7,
+                (0, 255, 255),
+                2,
+                cv2.LINE_AA,
+            )
+
         for index, result in enumerate(results):
             x, y, width, height = result["box"]
             x = max(0, min(img_w - 1, x))
             y = max(0, min(img_h - 1, y))
             width = max(1, min(img_w - x, width))
             height = max(1, min(img_h - y, height))
-            right = min(img_w - 1, x + width - 1)
-            bottom = min(img_h - 1, y + height - 1)
             track_id = face_ids.get(index, index + 1)
             confidence = result.get("confidence")
 
@@ -277,12 +299,13 @@ class VisionFrameProcessor:
                         region, width, height, blur_mode=self.blur_mode
                     )
             if not privacy_enabled or draw_privacy_boxes:
-                cv2.rectangle(
+                draw_face_box(
                     rendered,
-                    (x, y),
-                    (right, bottom),
+                    x,
+                    y,
+                    width,
+                    height,
                     self.box_color,
-                    thickness,
                 )
             if not privacy_enabled:
                 for eye_x, eye_y, eye_width, eye_height in result.get("eyes", []):
@@ -353,17 +376,6 @@ class VisionFrameProcessor:
                 }
             )
 
-        if draw_hud:
-            cv2.putText(
-                rendered,
-                f"Faces: {len(results)}  FPS: {self.fps:.1f}",
-                (12, 28),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                0.7,
-                (0, 255, 255),
-                2,
-                cv2.LINE_AA,
-            )
         return structured
 
     def process(
@@ -374,9 +386,9 @@ class VisionFrameProcessor:
         smiles_enabled,
         privacy_enabled,
     ):
-        """Process one live stream frame (downscaled to max 640x480 for speed)."""
+        """Process a live frame, limiting detector input to 960 px on its long side."""
         frame_height, frame_width = frame.shape[:2]
-        scale = min(1.0, 640 / frame_width, 480 / frame_height)
+        scale = min(1.0, 960 / max(frame_width, frame_height))
         if scale < 1:
             frame = cv2.resize(
                 frame,
@@ -384,8 +396,14 @@ class VisionFrameProcessor:
                 interpolation=cv2.INTER_AREA,
             )
         started = time.perf_counter()
+        min_size_scaled = max(8, int(round(self.min_face_size * scale)))
         results = (
-            self._run_detector(frame, eyes_enabled, smiles_enabled)
+            self._run_detector(
+                frame,
+                eyes_enabled,
+                smiles_enabled,
+                min_size_override=min_size_scaled,
+            )
             if faces_enabled
             else []
         )

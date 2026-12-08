@@ -113,7 +113,7 @@ class StreamOptions:
 
         min_face = payload.get("min_face_size")
         if isinstance(min_face, (int, float)) and not isinstance(min_face, bool):
-            self.min_face_size = max(16, min(300, int(min_face)))
+            self.min_face_size = max(8, min(300, int(min_face)))
 
         box_color = payload.get("box_color")
         if isinstance(box_color, str) and len(box_color) <= 24:

@@ -269,7 +269,9 @@
         pauseBtn.classList.add("d-none");
         resumeBtn.classList.remove("d-none");
       } else if (data.status === "processing" || data.status === "queued") {
-        progressLabel.textContent = data.status === "queued" ? "Queued for worker..." : "Detecting faces frame by frame...";
+        progressLabel.textContent = data.status === "queued"
+          ? "Queued for worker..."
+          : "Detecting faces...";
         setStatus(data.status_label, "info");
         pauseBtn.classList.remove("d-none");
         resumeBtn.classList.add("d-none");

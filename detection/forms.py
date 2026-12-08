@@ -144,7 +144,7 @@ class ImageDetectionForm(forms.Form):
         initial=cv_config.DEFAULT_UPLOAD_CONFIDENCE_THRESHOLD,
     )
     min_face_size = forms.IntegerField(
-        required=False, min_value=16, max_value=400,
+        required=False, min_value=8, max_value=400,
         initial=cv_config.DEFAULT_UPLOAD_MIN_FACE_SIZE,
     )
     processing_mode = forms.ChoiceField(

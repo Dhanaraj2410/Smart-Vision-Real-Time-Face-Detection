@@ -32,7 +32,7 @@ A computer-vision application with both a standalone Python/OpenCV desktop mode 
 - Crowded/high-resolution uploads can use overlapping native-resolution tiles with duplicate-box suppression
 - Adjustable detection model, confidence threshold, minimum face size, small-face mode and balanced/high-accuracy/fast profiles
 - Uploaded video is decoded frame by frame at source resolution before the annotated export is resized
-- Video detection defaults to a 0.50 confidence threshold and 24 px minimum face size (adjustable to 8 px); processed frames include visible, clipped 3–4 px boxes, temporary IDs and confidence labels
+- Live, image and video detection default to a 0.45 confidence threshold and 8 px minimum face size; processed frames include high-contrast clipped boxes, temporary IDs and confidence labels
 - Video workspace labels the original and processed previews separately and automatically selects the encoded processed MP4 after completion; the progress view reports current-frame faces, total detections, peak simultaneous faces and processing FPS
 - Select an available browser camera and capture resolution before starting a live session
 - Live face, eye and smile-pattern detection with temporary tracking IDs, processing FPS, peak faces and processed-frame totals
@@ -46,6 +46,11 @@ A computer-vision application with both a standalone Python/OpenCV desktop mode 
 - Background video jobs use a bounded local executor by default, with optional Celery dispatch when a broker is configured
 - Django admin, health endpoint, upload/session limits and WebRTC session capacity limits
 - `/healthz/` liveness probe and `/readyz/` database readiness probe
+
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md) for release notes, including the lowered
+0.45 confidence and 8 px minimum face size defaults.
 
 ## Architecture
 
@@ -74,13 +79,13 @@ The web upload pipeline defaults to OpenCV YuNet (`smart_vision/weights/face_det
 
 YuNet was retained over adding SCRFD or MediaPipe dependencies because the project already bundles its MIT-licensed weights and OpenCV supports CPU inference. OpenCV Zoo publishes WIDER Face validation AP scores of 0.834 (easy), 0.824 (medium), and 0.708 (hard) for YuNet. These upstream benchmark figures are not measurements of this application or proof that every crowd face will be detected.
 
-Large images and video frames are first analyzed at a profile-selected scale and, when **Small-face mode** is enabled, also scanned in overlapping tiles from the original-resolution frame. Tile coordinates and landmarks are mapped back to the source frame, then overlapping boxes are deduplicated with IoU-based suppression. The balanced profile uses 1280 px tiles, reducing a 1920×1080 scan from six tile inferences to two while retaining the full-frame pass and overlap. Video output is resized only after detection and annotation; the selected frame interval defaults to every frame. The settings below describe uploaded-video controls; image uploads retain their existing defaults.
+Large images and video frames are first analyzed at a profile-selected scale and, when **Small-face mode** is enabled, also scanned in overlapping tiles from the original-resolution frame. Tile coordinates and landmarks are mapped back to the source frame, then overlapping boxes are deduplicated with IoU-based suppression. The balanced profile retains full-frame input up to 1280 px and uses 1280 px tiles, reducing a 1920×1080 scan from six tile inferences to two while retaining the full-frame pass and overlap. Video output is resized only after detection and annotation; the selected frame interval defaults to every frame.
 
 | Video setting | Default | Other choices |
 |---|---:|---|
 | Detector | YuNet | Haar Cascade |
-| Confidence threshold | 0.50 | 0.20–0.90 |
-| Minimum face size | 24 source pixels | 8–200 px in the UI |
+| Confidence threshold | 0.45 | 0.20–0.90 |
+| Minimum face size | 8 source pixels | 8–200 px in the UI |
 | Processing profile | Balanced | High accuracy or Fast |
 | Small-face mode | Enabled | Disable to skip tile scans |
 | Video frame interval | Every frame | Every 2nd, 3rd or 5th frame |
@@ -92,7 +97,7 @@ video worker; the interface does not simulate boxes on the original video.
 When privacy blur is enabled, face pixels remain blurred and the detection
 outline/temporary ID are still drawn on top so detections remain visible.
 
-High-accuracy mode uses smaller overlapping tiles and a larger full-frame inference scale; Fast mode uses a lower full-frame scale and larger tiles. Tiling can increase CPU time substantially on 4K images and video. YuNet is lightweight and practical for CPU deployment, but profile/tiling changes have not yet been benchmarked against a labeled crowd-image dataset; they do not guarantee that every visible face will be found. Extreme profiles, occlusion, motion blur, poor lighting and faces below the detector's useful pixel range can still reduce recall.
+High-accuracy mode uses smaller, higher-overlap tiles; Fast mode uses a lower full-frame scale and larger tiles. The balanced profile keeps its full-frame pass at up to 1280 px, and the live processor caps detector input at 960 px on its long side. Tiling can increase CPU time substantially on 4K images and video. YuNet is lightweight and practical for CPU deployment, but profile/tiling changes have not yet been benchmarked against a labeled crowd-image dataset; they do not guarantee that every visible face will be found. Extreme profiles, occlusion, motion blur, poor lighting and faces below the detector's useful pixel range can still reduce recall.
 
 The video worker logs decoder metadata and frame-level detection counts at debug level. A video that opens but yields no readable frames is marked failed with a decoder/codec error instead of being reported as a successful zero-frame result. Synthetic end-to-end tests verify custom-setting propagation, multiple mocked boxes, visible outlines in the encoded MP4, full frame decoding and error handling; they are not accuracy benchmarks. The screenshot's source video was not provided, so real YuNet recall on that exact clip remains unverified.
 

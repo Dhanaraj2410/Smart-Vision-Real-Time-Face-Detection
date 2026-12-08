@@ -15,7 +15,7 @@ from .models import (
     DetectionSession,
     VideoProcessingJob,
 )
-from .processing import VisionFrameProcessor
+from .processing import VisionFrameProcessor, draw_face_box
 
 logger = logging.getLogger(__name__)
 PAUSE_MAX_WAIT_SECONDS = 1800
@@ -186,8 +186,6 @@ def _draw_cached_detections(
         y = max(0, min(img_h - 1, y))
         w = max(1, min(img_w - x, w))
         h = max(1, min(img_h - y, h))
-        right = min(img_w - 1, x + w - 1)
-        bottom = min(img_h - 1, y + h - 1)
         if privacy_enabled:
             region = rendered[y:y + h, x:x + w]
             if region.size:
@@ -200,7 +198,7 @@ def _draw_cached_detections(
                     rendered[y:y + h, x:x + w] = cv2.resize(
                         small, (w, h), interpolation=cv2.INTER_NEAREST
                     )
-        cv2.rectangle(rendered, (x, y), (right, bottom), box_color, thickness)
+        draw_face_box(rendered, x, y, w, h, box_color)
         label = f"ID {item['track_id']}"
         if show_confidence and item.get("confidence") is not None:
             label = f"{label} ({item['confidence'] * 100:.0f}%)"

@@ -177,7 +177,7 @@ class EngineAndTrackerTests(unittest.TestCase):
         self.assertEqual(stats["tile_count"], 2)
         self.assertEqual(
             detector.frame_shapes,
-            [(540, 960), (1080, 1280), (1080, 1280)],
+            [(720, 1280), (1080, 1280), (1080, 1280)],
         )
 
     def test_quality_check_returns_expected_keys(self):
