@@ -591,6 +591,123 @@ class VideoDetectionWorkflowTests(TestCase):
         self.assertEqual(cancel_resp.status_code, 200)
         self.assertEqual(cancel_resp.json()["status"], "cancelled")
 
+    def test_video_result_supports_http_range_and_rejects_invalid_range(self):
+        visitor = VisitorIdentity.objects.create(visitor_id=uuid.uuid4())
+        session = DetectionSession.objects.create(
+            visitor=visitor, mode="video", status=DetectionSession.Status.COMPLETED
+        )
+        output_rel = "temp_videos/range-test.mp4"
+        output_abs = Path(self.temp_media.name) / output_rel
+        output_abs.parent.mkdir(parents=True, exist_ok=True)
+        payload = b"0123456789abcdef" * 4
+        output_abs.write_bytes(payload)
+        job = VideoProcessingJob.objects.create(
+            visitor=visitor,
+            session=session,
+            original_filename="range.mp4",
+            video_format="mp4",
+            output_path=output_rel,
+            status=VideoProcessingJob.Status.COMPLETED,
+        )
+        from .tests import set_visitor_cookie
+
+        set_visitor_cookie(self.client, visitor.visitor_id)
+
+        partial = self.client.get(
+            reverse("detection:video_job_result", args=(job.job_id,)),
+            HTTP_RANGE="bytes=0-15",
+        )
+        self.assertEqual(partial.status_code, 206)
+        self.assertEqual(partial["Content-Range"], f"bytes 0-15/{len(payload)}")
+        self.assertEqual(partial["Accept-Ranges"], "bytes")
+        self.assertEqual(b"".join(partial.streaming_content), payload[:16])
+        partial.close()
+
+        invalid = self.client.get(
+            reverse("detection:video_job_result", args=(job.job_id,)),
+            HTTP_RANGE="bytes=9999-10010",
+        )
+        self.assertEqual(invalid.status_code, 416)
+        invalid.close()
+
+    def test_save_video_and_image_to_gallery_are_idempotent(self):
+        visitor = VisitorIdentity.objects.create(visitor_id=uuid.uuid4())
+        from .tests import set_visitor_cookie
+
+        set_visitor_cookie(self.client, visitor.visitor_id)
+
+        img_session = DetectionSession.objects.create(
+            visitor=visitor, mode="image", status=DetectionSession.Status.COMPLETED
+        )
+        img_rel = "temp_images/idem.jpg"
+        img_abs = Path(self.temp_media.name) / img_rel
+        img_abs.parent.mkdir(parents=True, exist_ok=True)
+        img_abs.write_bytes(_make_jpeg_bytes())
+        rec = ImageProcessingRecord.objects.create(
+            visitor=visitor,
+            session=img_session,
+            original_filename="idem.jpg",
+            image_format="JPEG",
+            temp_annotated_path=img_rel,
+        )
+        first_img_save = self.client.post(
+            reverse("detection:save_image_to_gallery", args=(rec.record_id,))
+        )
+        second_img_save = self.client.post(
+            reverse("detection:save_image_to_gallery", args=(rec.record_id,))
+        )
+        self.assertEqual(first_img_save.status_code, 201)
+        self.assertEqual(second_img_save.status_code, 200)
+        self.assertTrue(second_img_save.json()["already_saved"])
+        self.assertEqual(SavedScreenshot.objects.filter(session=img_session).count(), 1)
+
+        vid_session = DetectionSession.objects.create(
+            visitor=visitor, mode="video", status=DetectionSession.Status.COMPLETED
+        )
+        vid_rel = "temp_videos/idem.mp4"
+        vid_abs = Path(self.temp_media.name) / vid_rel
+        vid_abs.parent.mkdir(parents=True, exist_ok=True)
+        vid_abs.write_bytes(_make_synthetic_mp4_bytes(frames=4, fps=4))
+        job = VideoProcessingJob.objects.create(
+            visitor=visitor,
+            session=vid_session,
+            original_filename="idem.mp4",
+            video_format="mp4",
+            output_path=vid_rel,
+            duration_seconds=1.0,
+            status=VideoProcessingJob.Status.COMPLETED,
+        )
+        first_vid_save = self.client.post(
+            reverse("detection:save_video_job_to_gallery", args=(job.job_id,))
+        )
+        second_vid_save = self.client.post(
+            reverse("detection:save_video_job_to_gallery", args=(job.job_id,))
+        )
+        self.assertEqual(first_vid_save.status_code, 201)
+        self.assertEqual(second_vid_save.status_code, 200)
+        self.assertTrue(second_vid_save.json()["already_saved"])
+        self.assertEqual(SavedRecording.objects.filter(session=vid_session).count(), 1)
+
+    def test_create_video_job_enforces_per_visitor_concurrent_limit(self):
+        visitor = VisitorIdentity.objects.create(visitor_id=uuid.uuid4())
+        from .tests import set_visitor_cookie
+
+        set_visitor_cookie(self.client, visitor.visitor_id)
+        for idx in range(2):
+            session = DetectionSession.objects.create(visitor=visitor, mode="video")
+            VideoProcessingJob.objects.create(
+                visitor=visitor,
+                session=session,
+                original_filename=f"active-{idx}.mp4",
+                video_format="mp4",
+                status=VideoProcessingJob.Status.PROCESSING,
+            )
+
+        mp4_bytes = _make_synthetic_mp4_bytes(frames=4, fps=4)
+        upload = SimpleUploadedFile("extra.mp4", mp4_bytes, content_type="video/mp4")
+        resp = self.client.post(reverse("detection:create_video_job"), {"video": upload})
+        self.assertEqual(resp.status_code, 429)
+
     def test_worker_claim_preserves_pause_and_cancel_state(self):
         visitor = VisitorIdentity.objects.create(visitor_id=uuid.uuid4())
         session = DetectionSession.objects.create(visitor=visitor, mode="video")
