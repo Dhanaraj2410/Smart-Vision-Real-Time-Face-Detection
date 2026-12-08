@@ -4,7 +4,7 @@ A computer-vision application with both a standalone Python/OpenCV desktop mode 
 
 > **Important:** Haar Cascade smile detection is a visual pattern detector, not a reliable emotion or mental-state detector. Results can be inaccurate and depend on lighting, camera angle and image quality. Face IDs are temporary tracking labels, not identity recognition.
 
-## Features
+## Features 
 
 - Desktop face detection using OpenCV Haar Cascades
 - Eye detection within each detected face
