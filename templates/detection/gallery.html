@@ -61,7 +61,12 @@
     {% for screenshot in screenshots %}
       <div class="col-6 col-md-4 col-xl-3">
         <article class="card h-100">
-          <a href="{% url 'detection:screenshot_file' screenshot.pk %}" target="_blank" rel="noopener">
+          <a href="{% url 'detection:screenshot_file' screenshot.pk %}"
+             data-bs-toggle="modal"
+             data-bs-target="#galleryPreviewModal"
+             data-preview-src="{% url 'detection:screenshot_file' screenshot.pk %}"
+             data-preview-title="{{ screenshot.title|default:'Saved detection image' }}"
+             data-preview-meta="{{ screenshot.get_source_mode_display }} · {{ screenshot.faces_detected }} face(s) · {{ screenshot.created_at|date:'M j, Y H:i' }}">
             <img class="gallery-image card-img-top" src="{% url 'detection:screenshot_file' screenshot.pk %}" alt="Saved detection image">
           </a>
           <div class="card-body">
@@ -144,4 +149,39 @@
     </nav>
   {% endif %}
 </section>
+
+<div class="modal fade" id="galleryPreviewModal" tabindex="-1" aria-labelledby="galleryPreviewTitle" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header">
+        <div>
+          <h2 class="modal-title h5 mb-0" id="galleryPreviewTitle">Saved image</h2>
+          <p class="small text-secondary mb-0" id="galleryPreviewMeta"></p>
+        </div>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body text-center bg-dark rounded-bottom-0">
+        <img class="img-fluid rounded" id="galleryPreviewImage" src="" alt="Preview of saved detection output">
+      </div>
+      <div class="modal-footer">
+        <a class="btn btn-primary" id="galleryPreviewDownload" href="#" download><i class="bi bi-download me-1"></i>Download</a>
+        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Close</button>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+  const previewModal = document.getElementById("galleryPreviewModal");
+  previewModal?.addEventListener("show.bs.modal", (event) => {
+    const trigger = event.relatedTarget;
+    if (!trigger) return;
+    const src = trigger.dataset.previewSrc;
+    document.getElementById("galleryPreviewTitle").textContent = trigger.dataset.previewTitle || "Saved image";
+    document.getElementById("galleryPreviewMeta").textContent = trigger.dataset.previewMeta || "";
+    document.getElementById("galleryPreviewImage").src = src;
+    document.getElementById("galleryPreviewDownload").href = src;
+  });
+</script>
 {% endblock %}
