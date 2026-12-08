@@ -668,6 +668,39 @@ class VideoDetectionWorkflowTests(TestCase):
         self.assertFalse(temp_img.exists())
         self.assertIn("1 temp image(s)", out.getvalue())
 
+    def test_close_stale_sessions_also_marks_stale_video_jobs_failed_and_cleans_input(self):
+        visitor = VisitorIdentity.objects.create(visitor_id=uuid.uuid4())
+        session = DetectionSession.objects.create(
+            visitor=visitor,
+            mode=DetectionSession.Mode.VIDEO,
+            status=DetectionSession.Status.ACTIVE,
+        )
+        orphan_input = Path(self.temp_media.name) / "temp_uploads" / "stale.mp4"
+        orphan_input.parent.mkdir(parents=True, exist_ok=True)
+        orphan_input.write_bytes(b"ftypmp42")
+        job = VideoProcessingJob.objects.create(
+            visitor=visitor,
+            session=session,
+            original_filename="stale.mp4",
+            video_format="mp4",
+            input_path="temp_uploads/stale.mp4",
+            status=VideoProcessingJob.Status.PROCESSING,
+        )
+        old_ts = timezone.now() - timedelta(minutes=120)
+        DetectionSession.objects.filter(pk=session.pk).update(started_at=old_ts)
+        VideoProcessingJob.objects.filter(pk=job.pk).update(created_at=old_ts)
+
+        out = StringIO()
+        call_command("close_stale_sessions", older_than_minutes=60, stdout=out)
+
+        session.refresh_from_db()
+        job.refresh_from_db()
+        self.assertEqual(session.status, DetectionSession.Status.FAILED)
+        self.assertEqual(job.status, VideoProcessingJob.Status.FAILED)
+        self.assertEqual(job.input_path, "")
+        self.assertFalse(orphan_input.exists())
+        self.assertIn("1 stale session(s) and 1 stale video job(s)", out.getvalue())
+
 
 class LiveStreamOptionsAndDashboardTests(TestCase):
     def test_live_camera_defaults_allow_small_low_confidence_faces(self):
