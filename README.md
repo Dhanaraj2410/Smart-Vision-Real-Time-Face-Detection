@@ -485,6 +485,7 @@ empty commits or rewrite existing history to inflate the commit count.
 - Built a Python/OpenCV desktop application and Django web application for real-time face, eye and smile-pattern detection.
 - Integrated YuNet and Haar Cascade detection, overlapping small-face image/video tiling, frame-by-frame annotated video export, temporary tracking, and WebRTC live processing.
 - Implemented anonymous browser-scoped session analytics, private screenshot/recording storage, dashboard visualizations and CSV exports using Django ORM with MySQL deployment support.
+  
 
 **Deployment status:** 
 The repository contains deployment configuration guidance, but no public instance has been deployed. A final live URL requires a hosting provider, domain, TURN service, and configured MySQL credentials.
