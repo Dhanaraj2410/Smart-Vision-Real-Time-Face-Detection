@@ -21,6 +21,7 @@ A computer-vision application with both a standalone Python/OpenCV desktop mode 
 - Show/hide keyboard help (`H`)
 - Automatically save session analytics as CSV
 - Configurable webcam index and detection parameters
+  
 
 ### Web application
 
