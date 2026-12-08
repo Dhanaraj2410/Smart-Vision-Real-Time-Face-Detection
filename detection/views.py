@@ -5,7 +5,9 @@ from io import BytesIO
 import json
 import logging
 import mimetypes
+import os
 from pathlib import Path
+import re
 import uuid
 
 import cv2
@@ -844,7 +846,11 @@ def video_job_result(request, job_id):
     abs_path = _safe_media_path(job.output_path)
     if abs_path is None or not abs_path.is_file():
         raise Http404("Processed video is no longer available.")
-    response = private_media_response(abs_path.open("rb"), content_type="video/mp4")
+    response = range_media_response(
+        request,
+        abs_path.open("rb"),
+        content_type="video/mp4",
+    )
     response["Content-Disposition"] = f'inline; filename="{abs_path.name}"'
     return response
 
@@ -1267,6 +1273,84 @@ def private_media_response(file_object, content_type):
     return response
 
 
+RANGE_HEADER_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
+
+
+def _range_chunk_iterator(file_object, start, length, chunk_size=65536):
+    try:
+        file_object.seek(start)
+        remaining = length
+        while remaining > 0:
+            data = file_object.read(min(chunk_size, remaining))
+            if not data:
+                break
+            remaining -= len(data)
+            yield data
+    finally:
+        file_object.close()
+
+
+def range_media_response(request, file_object, content_type):
+    """Serve private video streams with HTTP 206 byte-range support for seeking."""
+    range_header = request.META.get("HTTP_RANGE", "").strip()
+    if not range_header:
+        response = private_media_response(file_object, content_type=content_type)
+        response["Accept-Ranges"] = "bytes"
+        return response
+
+    file_object.seek(0, os.SEEK_END)
+    file_size = file_object.tell()
+    match = RANGE_HEADER_RE.match(range_header)
+    if not match or file_size == 0:
+        file_object.close()
+        invalid = HttpResponse(status=416)
+        invalid["Content-Range"] = f"bytes */{file_size}"
+        return invalid
+
+    start_str, end_str = match.groups()
+    if not start_str and not end_str:
+        file_object.close()
+        invalid = HttpResponse(status=416)
+        invalid["Content-Range"] = f"bytes */{file_size}"
+        return invalid
+
+    if start_str:
+        start = int(start_str)
+        end = int(end_str) if end_str else file_size - 1
+    else:
+        suffix_len = int(end_str)
+        if suffix_len <= 0:
+            file_object.close()
+            invalid = HttpResponse(status=416)
+            invalid["Content-Range"] = f"bytes */{file_size}"
+            return invalid
+        start = max(0, file_size - suffix_len)
+        end = file_size - 1
+
+    if start >= file_size or end < start:
+        file_object.close()
+        invalid = HttpResponse(status=416)
+        invalid["Content-Range"] = f"bytes */{file_size}"
+        return invalid
+
+    end = min(end, file_size - 1)
+    length = end - start + 1
+    from django.http import StreamingHttpResponse
+
+    response = StreamingHttpResponse(
+        _range_chunk_iterator(file_object, start, length),
+        status=206,
+        content_type=content_type,
+    )
+    response["Content-Length"] = str(length)
+    response["Content-Range"] = f"bytes {start}-{end}/{file_size}"
+    response["Accept-Ranges"] = "bytes"
+    response["Cache-Control"] = "private, no-store, max-age=0"
+    response["X-Content-Type-Options"] = "nosniff"
+    response["Cross-Origin-Resource-Policy"] = "same-origin"
+    return response
+
+
 @require_POST
 def delete_session(request, session_id):
     session = get_object_or_404(
@@ -1565,7 +1649,8 @@ def recording_file(request, pk):
         visitor_id=request.visitor_id,
         user__isnull=True,
     )
-    response = private_media_response(
+    response = range_media_response(
+        request,
         recording.video.open("rb"),
         content_type=(
             mimetypes.guess_type(recording.video.name)[0] or "application/octet-stream"
