@@ -397,6 +397,14 @@ class DetectionDataTests(TestCase):
             response.content.decode(),
         )
 
+    def test_history_json_rejects_invalid_filters(self):
+        response = self.client.get(
+            reverse("detection:export_history_json"),
+            {"status": "unknown"},
+        )
+
+        self.assertEqual(response.status_code, 400)
+
     def test_completed_session_can_be_deleted_but_active_session_cannot(self):
         active = DetectionSession.objects.create(
             visitor=self.visitor,
