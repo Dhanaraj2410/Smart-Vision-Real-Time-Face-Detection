@@ -34,3 +34,24 @@ def session_records(session):
         }
         for record in session.records.all()
     ]
+
+
+def session_detection_results(session):
+    """Serialize tracked face detections for a session."""
+    return [
+        {
+            "frame_index": result.frame_index,
+            "track_id": result.track_id,
+            "bbox": {
+                "x": result.bbox_x,
+                "y": result.bbox_y,
+                "width": result.bbox_w,
+                "height": result.bbox_h,
+            },
+            "confidence": result.confidence,
+            "eye_count": result.eye_count,
+            "smile_count": result.smile_count,
+            "landmarks": result.landmarks_json,
+        }
+        for result in session.detection_results.all()
+    ]
