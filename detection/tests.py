@@ -394,6 +394,38 @@ class DetectionDataTests(TestCase):
 
         self.assertEqual(response.status_code, 404)
 
+    def test_session_json_export_contains_tracked_detections(self):
+        DetectionResult.objects.create(
+            session=self.session,
+            frame_index=4,
+            track_id=2,
+            bbox_x=10,
+            bbox_y=20,
+            bbox_w=30,
+            bbox_h=40,
+            confidence=0.875,
+            eye_count=2,
+            smile_count=1,
+            landmarks_json=[[1, 2], [3, 4]],
+        )
+
+        response = self.client.get(
+            reverse(
+                "detection:export_session_json",
+                args=(self.session.session_id,),
+            )
+        )
+
+        payload = json.loads(response.content)
+        detection = payload["session"]["detection_results"][0]
+        self.assertEqual(detection["frame_index"], 4)
+        self.assertEqual(detection["track_id"], 2)
+        self.assertEqual(detection["bbox"], {"x": 10, "y": 20, "width": 30, "height": 40})
+        self.assertEqual(detection["confidence"], 0.875)
+        self.assertEqual(detection["eye_count"], 2)
+        self.assertEqual(detection["smile_count"], 1)
+        self.assertEqual(detection["landmarks"], [[1, 2], [3, 4]])
+
     def test_history_csv_exports_only_filtered_visitor_sessions(self):
         response = self.client.get(
             reverse("detection:export_history_csv"),
