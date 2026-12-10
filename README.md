@@ -38,7 +38,7 @@ A computer-vision application with both a standalone Python/OpenCV desktop mode 
 - Select an available browser camera and capture resolution before starting a live session
 - Live face, eye and smile-pattern detection with temporary tracking IDs, processing FPS, peak faces and processed-frame totals
 - Face/eye/smile detection toggles, pause/resume, privacy blur, screenshot and recording controls
-- Visitor-scoped session history with status/date filters, metric sorting, pagination, range summaries, and filtered CSV export
+- Visitor-scoped session history with status/date filters, metric sorting, pagination, range summaries, and filtered CSV/JSON export
 - Dashboard comparison of detection metrics from two sessions belonging to the current browser
 - Private, visitor-checked screenshot and recording views with upload validation, deletion, and no-store/nosniff response headers
 - Separately paginated screenshot and recording galleries
@@ -270,8 +270,9 @@ Important values in `.env.example`:
 ## Session history and media retention
 
 The session history page supports status and date-range filters, sorting by
-start time, face detections or FPS, and paginated results. Its summary and CSV
-export use the selected filters and include only the current browser's sessions.
+start time, face detections or FPS, and paginated results. Its summary, CSV,
+and JSON exports use the selected filters and include only the current
+browser's sessions.
 
 Automatic media cleanup is **off by default**. Users can choose a retention
 period in the Gallery; the default is manual deletion. Configured retention
