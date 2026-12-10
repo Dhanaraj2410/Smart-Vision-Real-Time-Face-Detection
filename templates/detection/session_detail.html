@@ -9,6 +9,7 @@
   </div>
   <div class="d-flex gap-2">
     <a class="btn btn-outline-primary" href="{% url 'detection:export_session_csv' session.session_id %}">Export CSV</a>
+    <a class="btn btn-outline-primary" href="{% url 'detection:export_session_json' session.session_id %}">Export JSON</a>
     <a class="btn btn-outline-secondary" href="{% url 'detection:history' %}">Back to history</a>
   </div>
 </div>
