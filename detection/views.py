@@ -1077,6 +1077,25 @@ def export_history_csv(request):
     return response
 
 
+def export_history_json(request):
+    filter_form = SessionHistoryFilterForm(request.GET)
+    if not filter_form.is_valid():
+        return HttpResponseBadRequest("Invalid session history filters.")
+
+    sessions = filtered_history_queryset(
+        request.visitor_id,
+        filter_form.cleaned_data,
+    )
+    response = JsonResponse(
+        history_payload(sessions),
+        json_dumps_params={"indent": 2},
+    )
+    response["Content-Disposition"] = (
+        'attachment; filename="smart-vision-session-history.json"'
+    )
+    return response
+
+
 def session_detail(request, session_id):
     session = get_object_or_404(
         visitor_sessions(request.visitor_id),
