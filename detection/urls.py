@@ -15,6 +15,11 @@ urlpatterns = [
         views.export_history_csv,
         name="export_history_csv",
     ),
+    path(
+        "sessions/export.json",
+        views.export_history_json,
+        name="export_history_json",
+    ),
     path("sessions/<uuid:session_id>/", views.session_detail, name="session_detail"),
     path(
         "sessions/<uuid:session_id>/export.csv",
