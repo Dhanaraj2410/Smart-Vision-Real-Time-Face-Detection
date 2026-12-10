@@ -21,3 +21,16 @@ def session_summary(session):
             "average_fps": session.average_fps,
         },
     }
+
+
+def session_records(session):
+    """Serialize aggregate detection samples for a session."""
+    return [
+        {
+            "timestamp": record.timestamp.isoformat(),
+            "face_count": record.face_count,
+            "eye_count": record.eye_count,
+            "smile_count": record.smile_count,
+        }
+        for record in session.records.all()
+    ]
