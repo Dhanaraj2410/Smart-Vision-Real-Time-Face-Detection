@@ -77,3 +77,12 @@ def history_payload(sessions):
         "session_count": len(items),
         "sessions": items,
     }
+
+
+def session_payload(session):
+    """Build a versioned payload for one detection session."""
+    return {
+        "schema_version": 1,
+        "exported_at": timezone.now().isoformat(),
+        "session": session_detail(session),
+    }
