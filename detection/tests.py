@@ -27,6 +27,7 @@ from smart_vision.detector import VisionDetector
 from .middleware import VisitorIdentityMiddleware
 from .models import (
     DetectionRecord,
+    DetectionResult,
     DetectionSession,
     SavedRecording,
     SavedScreenshot,
