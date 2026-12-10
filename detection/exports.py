@@ -1,5 +1,7 @@
 """Serialization helpers for downloadable detection data."""
 
+from django.utils import timezone
+
 
 def session_summary(session):
     """Return the stable summary fields shared by JSON exports."""
@@ -64,3 +66,14 @@ def session_detail(session):
     payload["samples"] = session_records(session)
     payload["detection_results"] = session_detection_results(session)
     return payload
+
+
+def history_payload(sessions):
+    """Build a versioned payload for filtered session history."""
+    items = [session_summary(session) for session in sessions.iterator()]
+    return {
+        "schema_version": 1,
+        "exported_at": timezone.now().isoformat(),
+        "session_count": len(items),
+        "sessions": items,
+    }
