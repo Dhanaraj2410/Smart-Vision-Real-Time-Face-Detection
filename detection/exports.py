@@ -55,3 +55,12 @@ def session_detection_results(session):
         }
         for result in session.detection_results.all()
     ]
+
+
+def session_detail(session):
+    """Return a complete JSON representation of one detection session."""
+    payload = session_summary(session)
+    payload["settings"] = session.settings_snapshot
+    payload["samples"] = session_records(session)
+    payload["detection_results"] = session_detection_results(session)
+    return payload
