@@ -383,6 +383,16 @@ class DetectionDataTests(TestCase):
         self.assertEqual(session_data["samples"][0]["eye_count"], 1)
         self.assertEqual(session_data["samples"][0]["smile_count"], 1)
 
+    def test_session_json_export_is_scoped_to_the_visitor(self):
+        response = self.client.get(
+            reverse(
+                "detection:export_session_json",
+                args=(self.other_session.session_id,),
+            )
+        )
+
+        self.assertEqual(response.status_code, 404)
+
     def test_history_csv_exports_only_filtered_visitor_sessions(self):
         response = self.client.get(
             reverse("detection:export_history_csv"),
