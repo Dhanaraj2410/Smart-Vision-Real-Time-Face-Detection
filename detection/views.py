@@ -1167,6 +1167,21 @@ def export_session_csv(request, session_id):
     return response
 
 
+def export_session_json(request, session_id):
+    session = get_object_or_404(
+        visitor_sessions(request.visitor_id),
+        session_id=session_id,
+    )
+    response = JsonResponse(
+        session_payload(session),
+        json_dumps_params={"indent": 2},
+    )
+    response["Content-Disposition"] = (
+        f'attachment; filename="smart-vision-{session.session_id}.json"'
+    )
+    return response
+
+
 def gallery(request):
     visitor = VisitorIdentity.objects.filter(pk=request.visitor_id).first()
     instance = visitor or VisitorIdentity(visitor_id=request.visitor_id)
