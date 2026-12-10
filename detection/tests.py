@@ -377,6 +377,26 @@ class DetectionDataTests(TestCase):
 
         self.assertEqual(response.status_code, 400)
 
+    def test_history_json_exports_only_filtered_visitor_sessions(self):
+        response = self.client.get(
+            reverse("detection:export_history_json"),
+            {"status": DetectionSession.Status.COMPLETED},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("smart-vision-session-history.json", response["Content-Disposition"])
+        payload = json.loads(response.content)
+        self.assertEqual(payload["schema_version"], 1)
+        self.assertEqual(payload["session_count"], 1)
+        self.assertEqual(
+            payload["sessions"][0]["session_id"],
+            str(self.session.session_id),
+        )
+        self.assertNotIn(
+            str(self.other_session.session_id),
+            response.content.decode(),
+        )
+
     def test_completed_session_can_be_deleted_but_active_session_cannot(self):
         active = DetectionSession.objects.create(
             visitor=self.visitor,
