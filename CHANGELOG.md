@@ -11,6 +11,7 @@
 - `draw_face_box` is shared by live, image, and video annotation paths.
 
 ### Added
+- Versioned JSON exports for filtered session history and individual detection sessions.
 - `detection/processing.draw_face_box` helper for clipped, high-contrast face outlines.
 - Unit tests for scaled box edge mapping, balanced-profile native input, tracker ID stability, and small-face live defaults.
 - Migration `0006_small_face_detection_defaults` resetting stored `min_face_size` defaults to 8.
