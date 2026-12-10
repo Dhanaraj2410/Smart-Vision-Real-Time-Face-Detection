@@ -354,6 +354,35 @@ class DetectionDataTests(TestCase):
         self.assertIn("Total face detections,3", own_export.content.decode())
         self.assertEqual(foreign_export.status_code, 404)
 
+    def test_session_json_export_contains_metrics_and_samples(self):
+        DetectionRecord.objects.create(
+            session=self.session,
+            face_count=2,
+            eye_count=1,
+            smile_count=1,
+        )
+
+        response = self.client.get(
+            reverse(
+                "detection:export_session_json",
+                args=(self.session.session_id,),
+            )
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(
+            f"smart-vision-{self.session.session_id}.json",
+            response["Content-Disposition"],
+        )
+        payload = json.loads(response.content)
+        session_data = payload["session"]
+        self.assertEqual(payload["schema_version"], 1)
+        self.assertEqual(session_data["session_id"], str(self.session.session_id))
+        self.assertEqual(session_data["metrics"]["total_face_detections"], 3)
+        self.assertEqual(session_data["samples"][0]["face_count"], 2)
+        self.assertEqual(session_data["samples"][0]["eye_count"], 1)
+        self.assertEqual(session_data["samples"][0]["smile_count"], 1)
+
     def test_history_csv_exports_only_filtered_visitor_sessions(self):
         response = self.client.get(
             reverse("detection:export_history_csv"),
