@@ -1183,7 +1183,10 @@ def export_session_csv(request, session_id):
 
 def export_session_json(request, session_id):
     session = get_object_or_404(
-        visitor_sessions(request.visitor_id),
+        visitor_sessions(request.visitor_id).prefetch_related(
+            "records",
+            "detection_results",
+        ),
         session_id=session_id,
     )
     response = JsonResponse(
