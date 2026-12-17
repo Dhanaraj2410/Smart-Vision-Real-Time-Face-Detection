@@ -1,4 +1,5 @@
 import csv
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -39,6 +40,25 @@ class SessionAnalyticsTests(unittest.TestCase):
         self.assertEqual(report["Frames processed"], "1")
         self.assertEqual(report["Frames with eye detections"], "0")
         self.assertEqual(report["Frames with smile detections"], "1")
+
+    def test_save_json_exports_versioned_desktop_metrics(self):
+        analytics = SessionAnalytics()
+        analytics.update([
+            {"eyes": [(1, 2, 3, 4)], "smiles": [(1, 2, 3, 4)]},
+        ])
+
+        with tempfile.TemporaryDirectory() as output_dir:
+            with patch.object(config, "LOG_DIR", Path(output_dir)):
+                path = analytics.save_json()
+            with path.open(encoding="utf-8") as file:
+                payload = json.load(file)
+
+        self.assertEqual(payload["schema_version"], 1)
+        self.assertEqual(payload["frames_processed"], 1)
+        self.assertEqual(payload["maximum_faces"], 1)
+        self.assertEqual(payload["total_face_detections"], 1)
+        self.assertEqual(payload["eye_detection_frames"], 1)
+        self.assertEqual(payload["smile_detection_frames"], 1)
 
 
 if __name__ == "__main__":
