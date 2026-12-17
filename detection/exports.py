@@ -34,7 +34,7 @@ def session_records(session):
             "eye_count": record.eye_count,
             "smile_count": record.smile_count,
         }
-        for record in session.records.all()
+        for record in session.records.all().order_by("timestamp", "pk")
     ]
 
 
@@ -55,7 +55,7 @@ def session_detection_results(session):
             "smile_count": result.smile_count,
             "landmarks": result.landmarks_json,
         }
-        for result in session.detection_results.all()
+        for result in session.detection_results.all().order_by("frame_index", "pk")
     ]
 
 
