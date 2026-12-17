@@ -52,7 +52,7 @@ class FaceTracker:
     def __init__(self, max_distance=110, max_disappeared=5):
         self.next_id = 1
         self.tracks = {}
-        self.max_distance = max_distance
+        self.max_distance = max(1.0, float(max_distance))
         self.max_disappeared = max(0, int(max_disappeared))
 
     @staticmethod
