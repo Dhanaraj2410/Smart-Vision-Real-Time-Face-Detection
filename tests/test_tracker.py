@@ -1,6 +1,6 @@
 import unittest
 
-from smart_vision.tracker import CentroidTracker
+from smart_vision.tracker import CentroidTracker, FaceTracker
 
 
 class CentroidTrackerTests(unittest.TestCase):
@@ -33,6 +33,14 @@ class CentroidTrackerTests(unittest.TestCase):
         tracker = CentroidTracker(max_distance=-10)
 
         self.assertEqual(tracker.max_distance, 1.0)
+
+
+class FaceTrackerTests(unittest.TestCase):
+    def test_tracker_options_are_normalized(self):
+        tracker = FaceTracker(max_distance=-10, max_disappeared=-2)
+
+        self.assertEqual(tracker.max_distance, 1.0)
+        self.assertEqual(tracker.max_disappeared, 0)
 
 
 if __name__ == "__main__":
