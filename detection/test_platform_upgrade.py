@@ -948,3 +948,91 @@ class ProcessingHelpersTests(TestCase):
         rendered, _ = processor.process(frame, True, False, False, True)
         # Green inner box border should be drawn on the bottom blurred face boundary
         self.assertGreater(int(rendered[97:100, 70, 1].max()), 200)
+
+
+class HistoryAndGalleryFilterTests(TestCase):
+    def setUp(self):
+        self.temp_media = tempfile.TemporaryDirectory()
+        self.media_override = override_settings(MEDIA_ROOT=self.temp_media.name)
+        self.media_override.enable()
+        self.visitor = VisitorIdentity.objects.create(visitor_id=uuid.uuid4())
+        self.other_visitor = VisitorIdentity.objects.create(visitor_id=uuid.uuid4())
+        from .tests import set_visitor_cookie
+
+        set_visitor_cookie(self.client, self.visitor.visitor_id)
+
+        self.live_session = DetectionSession.objects.create(
+            visitor=self.visitor,
+            mode=DetectionSession.Mode.LIVE,
+            model_name="yunet",
+            status=DetectionSession.Status.COMPLETED,
+        )
+        self.image_session = DetectionSession.objects.create(
+            visitor=self.visitor,
+            mode=DetectionSession.Mode.IMAGE,
+            model_name="haar",
+            status=DetectionSession.Status.COMPLETED,
+        )
+        self.other_session = DetectionSession.objects.create(
+            visitor=self.other_visitor,
+            mode=DetectionSession.Mode.IMAGE,
+            model_name="haar",
+            status=DetectionSession.Status.COMPLETED,
+        )
+
+    def tearDown(self):
+        self.media_override.disable()
+        self.temp_media.cleanup()
+
+    def test_history_filters_by_mode_and_search_query_with_isolation(self):
+        resp = self.client.get(
+            reverse("detection:history"),
+            {"mode": "image", "q": "haar"},
+        )
+        self.assertEqual(resp.status_code, 200)
+        ids = list(resp.context["sessions"].values_list("pk", flat=True))
+        self.assertEqual(ids, [self.image_session.pk])
+
+        csv_resp = self.client.get(
+            reverse("detection:export_history_csv"),
+            {"mode": "image"},
+        )
+        self.assertEqual(csv_resp.status_code, 200)
+        body = csv_resp.content.decode("utf-8")
+        self.assertIn("Mode,Model", body)
+        self.assertIn(str(self.image_session.session_id), body)
+        self.assertNotIn(str(self.other_session.session_id), body)
+
+    def test_gallery_filters_by_source_mode_and_search_query(self):
+        shot_live = SavedScreenshot.objects.create(
+            visitor=self.visitor,
+            session=self.live_session,
+            source_mode=SavedScreenshot.SourceMode.LIVE,
+            title="Webcam capture",
+            image=SimpleUploadedFile("live.jpg", _make_jpeg_bytes()),
+        )
+        shot_image = SavedScreenshot.objects.create(
+            visitor=self.visitor,
+            session=self.image_session,
+            source_mode=SavedScreenshot.SourceMode.IMAGE,
+            title="Portrait photo",
+            image=SimpleUploadedFile("portrait.jpg", _make_jpeg_bytes()),
+        )
+        SavedScreenshot.objects.create(
+            visitor=self.other_visitor,
+            session=self.other_session,
+            source_mode=SavedScreenshot.SourceMode.IMAGE,
+            title="Portrait secret",
+            image=SimpleUploadedFile("secret.jpg", _make_jpeg_bytes()),
+        )
+
+        resp = self.client.get(
+            reverse("detection:gallery"),
+            {"source_mode": "image", "q": "Portrait"},
+        )
+        self.assertEqual(resp.status_code, 200)
+        pks = [s.pk for s in resp.context["screenshots"]]
+        self.assertEqual(pks, [shot_image.pk])
+        self.assertNotIn(shot_live.pk, pks)
+        shot_live.image.close()
+        shot_image.image.close()
