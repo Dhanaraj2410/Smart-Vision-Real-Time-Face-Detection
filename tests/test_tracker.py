@@ -29,6 +29,11 @@ class CentroidTrackerTests(unittest.TestCase):
         self.assertEqual(first[0], 1)
         self.assertEqual(next_detection[0], 2)
 
+    def test_negative_matching_distance_is_normalized_to_a_minimum(self):
+        tracker = CentroidTracker(max_distance=-10)
+
+        self.assertEqual(tracker.max_distance, 1.0)
+
 
 if __name__ == "__main__":
     unittest.main()
