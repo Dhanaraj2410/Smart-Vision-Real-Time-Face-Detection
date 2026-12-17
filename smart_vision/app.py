@@ -260,7 +260,9 @@ def run(camera_index=None):
         camera.release()
         cv2.destroyAllWindows()
         log_path = analytics.save()
+        json_log_path = analytics.save_json()
         print(f"Session analytics saved: {log_path}")
+        print(f"Session JSON analytics saved: {json_log_path}")
         print("Smart Vision closed.")
 
 
