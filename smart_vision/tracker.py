@@ -7,7 +7,7 @@ class CentroidTracker:
     def __init__(self, max_distance=90):
         self.next_id = 1
         self.centers = {}
-        self.max_distance = max_distance
+        self.max_distance = max(1.0, float(max_distance))
 
     @staticmethod
     def center(box):
