@@ -15,3 +15,4 @@
 - `detection/processing.draw_face_box` helper for clipped, high-contrast face outlines.
 - Unit tests for scaled box edge mapping, balanced-profile native input, tracker ID stability, and small-face live defaults.
 - Migration `0006_small_face_detection_defaults` resetting stored `min_face_size` defaults to 8.
+- Project guides for contribution, testing, deployment, security, privacy, and detection interfaces.
