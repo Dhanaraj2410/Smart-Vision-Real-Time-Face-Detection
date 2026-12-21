@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Changed
+- Documented Docker Compose setup and health-check troubleshooting.
 - Default confidence threshold lowered to 0.45 for live, image, and video detection.
 - Default minimum face size lowered to 8 source pixels across config, models, forms, detector, processor, streaming options, and UI controls.
 - Live detector input capped at 960 px on the long side (was 640x480 fixed).
