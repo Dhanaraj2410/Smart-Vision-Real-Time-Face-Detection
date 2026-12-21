@@ -1,0 +1,35 @@
+# Testing
+
+## Django tests
+
+The Django suite covers web views, uploads, visitor scoping, health checks,
+WebRTC sessions, video jobs, exports, settings, and database behavior:
+
+```powershell
+python manage.py test
+```
+
+For a faster targeted run, pass one Django test label:
+
+```powershell
+python manage.py test detection.tests
+```
+
+## Desktop tests
+
+Run the standalone analytics, engine, and tracker tests:
+
+```powershell
+python -m unittest discover -s tests -v
+```
+
+## Static validation
+
+```powershell
+python manage.py check
+python manage.py makemigrations --check --dry-run
+node --check static/js/live_detection.js
+```
+
+WebRTC and uploaded-video tests use synthetic frames. They validate application
+behavior and do not establish face-detection accuracy against a real dataset.
