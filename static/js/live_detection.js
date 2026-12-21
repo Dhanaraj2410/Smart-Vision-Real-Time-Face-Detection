@@ -50,6 +50,7 @@
   let lastScreenshotUrl = null;
   let lastRecordingUrl = null;
   let lastFaceCount = 0;
+  let stopping = false;
 
   function setStatus(label, style = "secondary") {
     statusBadge.textContent = label;
@@ -93,23 +94,38 @@
     return data;
   }
 
-  function waitForIceGathering(targetPeer) {
+  function waitForIceGathering(targetPeer, timeoutMs = 5000) {
     if (targetPeer.iceGatheringState === "complete") {
       return Promise.resolve();
     }
-    return new Promise((resolve, reject) => {
-      const timeout = window.setTimeout(() => {
+    return new Promise((resolve) => {
+      let settled = false;
+      let candidateTimer = null;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(overallTimer);
+        if (candidateTimer) window.clearTimeout(candidateTimer);
         targetPeer.removeEventListener("icegatheringstatechange", onStateChange);
-        reject(new Error("Timed out gathering WebRTC network candidates."));
-      }, 20000);
+        targetPeer.removeEventListener("icecandidate", onIceCandidate);
+        resolve();
+      };
+      const overallTimer = window.setTimeout(finish, timeoutMs);
       const onStateChange = () => {
         if (targetPeer.iceGatheringState === "complete") {
-          window.clearTimeout(timeout);
-          targetPeer.removeEventListener("icegatheringstatechange", onStateChange);
-          resolve();
+          finish();
         }
       };
+      const onIceCandidate = (event) => {
+        if (!event.candidate) {
+          finish();
+          return;
+        }
+        if (candidateTimer) window.clearTimeout(candidateTimer);
+        candidateTimer = window.setTimeout(finish, 2000);
+      };
       targetPeer.addEventListener("icegatheringstatechange", onStateChange);
+      targetPeer.addEventListener("icecandidate", onIceCandidate);
     });
   }
 
@@ -117,36 +133,40 @@
     if (!dataChannel || dataChannel.readyState !== "open") {
       return;
     }
-    dataChannel.send(
-      JSON.stringify({
-        type: "settings",
-        faces_enabled: settingsControls.faces_enabled.checked,
-        eyes_enabled: settingsControls.eyes_enabled.checked,
-        smiles_enabled: settingsControls.smiles_enabled.checked,
-        privacy_enabled: settingsControls.privacy_enabled.checked,
-        landmarks_enabled: settingsControls.landmarks_enabled.checked,
-        show_confidence: settingsControls.show_confidence.checked,
-        model_name: modelSelect ? modelSelect.value : "yunet",
-        confidence_threshold: confidenceSlider ? Number(confidenceSlider.value) : 0.45,
-        min_face_size: minFaceSlider ? Number(minFaceSlider.value) : 8,
-        box_color: boxColorSelect ? boxColorSelect.value : "sky",
-        blur_mode: blurModeSelect ? blurModeSelect.value : "pixelate",
-        paused,
-      })
-    );
+    try {
+      dataChannel.send(
+        JSON.stringify({
+          type: "settings",
+          faces_enabled: settingsControls.faces_enabled.checked,
+          eyes_enabled: settingsControls.eyes_enabled.checked,
+          smiles_enabled: settingsControls.smiles_enabled.checked,
+          privacy_enabled: settingsControls.privacy_enabled.checked,
+          landmarks_enabled: settingsControls.landmarks_enabled.checked,
+          show_confidence: settingsControls.show_confidence.checked,
+          model_name: modelSelect ? modelSelect.value : "yunet",
+          confidence_threshold: confidenceSlider ? Number(confidenceSlider.value) : 0.45,
+          min_face_size: minFaceSlider ? Number(minFaceSlider.value) : 8,
+          box_color: boxColorSelect ? boxColorSelect.value : "sky",
+          blur_mode: blurModeSelect ? blurModeSelect.value : "pixelate",
+          paused,
+        })
+      );
+    } catch {
+      // Data channel may close concurrently while updating controls.
+    }
   }
 
   function showStats(message) {
     if (message.type !== "stats") {
       return;
     }
-    lastFaceCount = message.face_count || 0;
-    document.getElementById("faceCount").textContent = message.face_count;
-    document.getElementById("eyeCount").textContent = message.eye_count;
-    document.getElementById("smileCount").textContent = message.smile_count;
-    document.getElementById("peakFaceCount").textContent = message.peak_faces;
-    document.getElementById("framesProcessed").textContent = message.frames_processed;
-    document.getElementById("fpsValue").textContent = Number(message.fps).toFixed(1);
+    lastFaceCount = message.face_count ?? 0;
+    document.getElementById("faceCount").textContent = message.face_count ?? 0;
+    document.getElementById("eyeCount").textContent = message.eye_count ?? 0;
+    document.getElementById("smileCount").textContent = message.smile_count ?? 0;
+    document.getElementById("peakFaceCount").textContent = message.peak_faces ?? 0;
+    document.getElementById("framesProcessed").textContent = message.frames_processed ?? 0;
+    document.getElementById("fpsValue").textContent = Number(message.fps ?? 0).toFixed(1);
     if (latencyValue && message.processing_time_ms !== undefined) {
       latencyValue.textContent = Number(message.processing_time_ms).toFixed(1);
     }
@@ -159,14 +179,34 @@
     const raw = resolutionSelect ? resolutionSelect.value : "640x480";
     const [w, h] = raw.split("x").map(Number);
     const constraints = {
-      width: { ideal: w || 640, max: w || 640 },
-      height: { ideal: h || 480, max: h || 480 },
-      frameRate: { ideal: 15, max: 20 },
+      width: { ideal: w || 640 },
+      height: { ideal: h || 480 },
+      frameRate: { ideal: 15, max: 30 },
     };
     if (cameraDeviceSelect?.value) {
       constraints.deviceId = { exact: cameraDeviceSelect.value };
     }
     return constraints;
+  }
+
+  async function requestCameraStream() {
+    try {
+      return await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: selectedResolution(),
+      });
+    } catch (error) {
+      if (error.name === "OverconstrainedError" || error.name === "ConstraintNotSatisfiedError") {
+        const fallback = cameraDeviceSelect?.value
+          ? { deviceId: { ideal: cameraDeviceSelect.value } }
+          : true;
+        return navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: fallback,
+        });
+      }
+      throw error;
+    }
   }
 
   async function refreshCameraDevices(selectedDeviceId) {
@@ -209,10 +249,7 @@
     startButton.disabled = true;
     setStatus("Requesting camera", "info");
     try {
-      localStream = await navigator.mediaDevices.getUserMedia({
-        audio: false,
-        video: selectedResolution(),
-      });
+      localStream = await requestCameraStream();
       await refreshCameraDevices(
         localStream.getVideoTracks()[0]?.getSettings().deviceId
       );
@@ -281,7 +318,10 @@
       if (activeModelBadge && answer.model_used) {
         activeModelBadge.textContent = answer.model_used;
       }
-      await currentPeer.setRemoteDescription(answer);
+      await currentPeer.setRemoteDescription({
+        sdp: answer.sdp,
+        type: answer.type,
+      });
       setStatus("Waiting for video", "info");
     } catch (error) {
       const message = error.name === "NotAllowedError"
@@ -290,61 +330,75 @@
           ? "No camera was found on this device."
           : error.name === "NotReadableError"
             ? "The camera is busy in another application."
-            : error instanceof TypeError
-              ? "Could not reach Smart Vision. Check your connection and try again."
-              : error.message;
+            : error.name === "OverconstrainedError"
+              ? "The selected camera does not support the requested resolution."
+              : error instanceof TypeError
+                ? "Could not reach Smart Vision. Check your connection and try again."
+                : error.message;
       showMessage(message, "danger");
       await stopCamera();
     }
   }
 
   async function stopCamera() {
-    if (recorder && recorder.state !== "inactive") {
-      await stopRecording();
+    if (stopping) {
+      return;
     }
-    const oldSessionId = sessionId;
-    sessionId = null;
-    if (oldSessionId) {
-      try {
-        const response = await fetch(`/detect/api/sessions/${oldSessionId}/close/`, {
-          method: "POST",
-          credentials: "same-origin",
-          headers: { "X-CSRFToken": csrfToken },
-        });
-        if (!response.ok) {
-          showMessage("The session could not be closed cleanly; the server will clean it up.", "warning");
-        }
-      } catch {
-        showMessage("The session close request failed; the server will clean it up.", "warning");
+    stopping = true;
+    try {
+      if (recorder && recorder.state !== "inactive") {
+        await stopRecording();
       }
-    }
-    if (peer) {
-      peer.close();
+      const oldSessionId = sessionId;
+      sessionId = null;
+      const oldPeer = peer;
       peer = null;
-    }
-    if (localStream) {
-      localStream.getTracks().forEach((track) => track.stop());
-      localStream = null;
-    }
-    dataChannel = null;
-    video.srcObject = null;
-    placeholder.hidden = false;
-    startButton.disabled = false;
-    stopButton.disabled = true;
-    pauseButton.disabled = true;
-    screenshotButton.disabled = true;
-    recordingButton.disabled = true;
-    pauseButton.innerHTML = '<i class="bi bi-pause-fill me-1"></i>Pause';
-    paused = false;
-    setStatus("Camera stopped");
-    document.getElementById("faceCount").textContent = "0";
-    document.getElementById("eyeCount").textContent = "0";
-    document.getElementById("smileCount").textContent = "0";
-    document.getElementById("peakFaceCount").textContent = "0";
-    document.getElementById("framesProcessed").textContent = "0";
-    document.getElementById("fpsValue").textContent = "0.0";
-    if (latencyValue) {
-      latencyValue.textContent = "0.0";
+      if (oldPeer) {
+        oldPeer.ontrack = null;
+        oldPeer.onconnectionstatechange = null;
+        oldPeer.oniceconnectionstatechange = null;
+        oldPeer.close();
+      }
+      if (oldSessionId) {
+        try {
+          const response = await fetch(`/detect/api/sessions/${oldSessionId}/close/`, {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "X-CSRFToken": csrfToken },
+          });
+          if (!response.ok) {
+            showMessage("The session could not be closed cleanly; the server will clean it up.", "warning");
+          }
+        } catch {
+          showMessage("The session close request failed; the server will clean it up.", "warning");
+        }
+      }
+      if (localStream) {
+        localStream.getTracks().forEach((track) => track.stop());
+        localStream = null;
+      }
+      dataChannel = null;
+      video.srcObject = null;
+      placeholder.hidden = false;
+      startButton.disabled = false;
+      stopButton.disabled = true;
+      pauseButton.disabled = true;
+      screenshotButton.disabled = true;
+      recordingButton.disabled = true;
+      pauseButton.innerHTML = '<i class="bi bi-pause-fill me-1"></i>Pause';
+      paused = false;
+      setStatus("Camera stopped");
+      document.getElementById("faceCount").textContent = "0";
+      document.getElementById("eyeCount").textContent = "0";
+      document.getElementById("smileCount").textContent = "0";
+      document.getElementById("peakFaceCount").textContent = "0";
+      document.getElementById("framesProcessed").textContent = "0";
+      document.getElementById("fpsValue").textContent = "0.0";
+      if (latencyValue) {
+        latencyValue.textContent = "0.0";
+      }
+    } finally {
+      stopping = false;
     }
   }
 
@@ -559,21 +613,33 @@
       if (peer) {
         showMessage("Stop and restart camera to apply the new capture resolution.", "info");
       }
-      if (cameraDeviceSelect) {
-        cameraDeviceSelect.addEventListener("change", () => {
-          if (peer) {
-            showMessage("Stop and restart camera to apply the selected device.", "info");
-          }
-        });
-      }
-      navigator.mediaDevices?.addEventListener?.("devicechange", () => {
-        refreshCameraDevices();
-      });
-      refreshCameraDevices();
     });
   }
+  if (cameraDeviceSelect) {
+    cameraDeviceSelect.addEventListener("change", () => {
+      if (peer) {
+        showMessage("Stop and restart camera to apply the selected device.", "info");
+      }
+    });
+  }
+  navigator.mediaDevices?.addEventListener?.("devicechange", () => {
+    refreshCameraDevices();
+  });
+  refreshCameraDevices();
 
   window.addEventListener("beforeunload", () => {
+    if (sessionId) {
+      try {
+        fetch(`/detect/api/sessions/${sessionId}/close/`, {
+          method: "POST",
+          credentials: "same-origin",
+          keepalive: true,
+          headers: { "X-CSRFToken": csrfToken },
+        });
+      } catch {
+        // Best-effort cleanup on page unload.
+      }
+    }
     if (peer) peer.close();
     if (localStream) localStream.getTracks().forEach((track) => track.stop());
   });

@@ -1,5 +1,6 @@
 import inspect
 import logging
+import threading
 import time
 
 import cv2
@@ -198,6 +199,7 @@ class VisionFrameProcessor:
         self.landmarks_enabled = bool(landmarks_enabled)
         self.show_confidence = bool(show_confidence)
         self.draw_privacy_boxes = bool(draw_privacy_boxes)
+        self._lock = threading.RLock()
         self._accepts_extended_args = self._check_extended_signature(self.detector)
 
     @staticmethod
@@ -222,44 +224,49 @@ class VisionFrameProcessor:
         show_confidence=None,
         draw_privacy_boxes=None,
     ):
-        if model_name is not None and isinstance(self.detector, FaceDetectorEngine):
-            self.detector.set_model(model_name)
-        if confidence_threshold is not None:
-            self.confidence_threshold = max(0.1, min(0.99, float(confidence_threshold)))
-        if min_face_size is not None:
-            self.min_face_size = max(8, min(400, int(min_face_size)))
-        if box_color is not None:
-            self.box_color = resolve_box_color(box_color)
-        if blur_mode in {"pixelate", "gaussian"}:
-            self.blur_mode = blur_mode
-        if landmarks_enabled is not None:
-            self.landmarks_enabled = bool(landmarks_enabled)
-        if show_confidence is not None:
-            self.show_confidence = bool(show_confidence)
-        if draw_privacy_boxes is not None:
-            self.draw_privacy_boxes = bool(draw_privacy_boxes)
+        with self._lock:
+            if model_name is not None and isinstance(self.detector, FaceDetectorEngine):
+                self.detector.set_model(model_name)
+            if confidence_threshold is not None:
+                self.confidence_threshold = max(0.1, min(0.99, float(confidence_threshold)))
+            if min_face_size is not None:
+                self.min_face_size = max(8, min(400, int(min_face_size)))
+            if box_color is not None:
+                self.box_color = resolve_box_color(box_color)
+            if blur_mode in {"pixelate", "gaussian"}:
+                self.blur_mode = blur_mode
+            if landmarks_enabled is not None:
+                self.landmarks_enabled = bool(landmarks_enabled)
+            if show_confidence is not None:
+                self.show_confidence = bool(show_confidence)
+            if draw_privacy_boxes is not None:
+                self.draw_privacy_boxes = bool(draw_privacy_boxes)
 
     @property
     def active_model(self):
-        return getattr(self.detector, "active_model", None) or getattr(
-            self.detector, "model_key", "custom"
-        )
+        with self._lock:
+            return getattr(self.detector, "active_model", None) or getattr(
+                self.detector, "model_key", "custom"
+            )
 
     def _run_detector(self, frame, eyes_enabled, smiles_enabled, min_size_override=None):
-        if self._accepts_extended_args:
+        with self._lock:
+            detector = self.detector
+            confidence_threshold = self.confidence_threshold
             min_size = min_size_override if min_size_override is not None else self.min_face_size
-            return self.detector.analyze(
+            if self._accepts_extended_args:
+                return detector.analyze(
+                    frame,
+                    detect_eyes=eyes_enabled,
+                    detect_smiles=smiles_enabled,
+                    confidence_threshold=confidence_threshold,
+                    min_face_size=(min_size, min_size),
+                )
+            return detector.analyze(
                 frame,
                 detect_eyes=eyes_enabled,
                 detect_smiles=smiles_enabled,
-                confidence_threshold=self.confidence_threshold,
-                min_face_size=(min_size, min_size),
             )
-        return self.detector.analyze(
-            frame,
-            detect_eyes=eyes_enabled,
-            detect_smiles=smiles_enabled,
-        )
 
     def _render_annotations(
         self,
@@ -395,9 +402,11 @@ class VisionFrameProcessor:
         frame_height, frame_width = frame.shape[:2]
         scale = min(1.0, 960 / max(frame_width, frame_height))
         if scale < 1:
+            target_width = max(2, int(frame_width * scale) & ~1)
+            target_height = max(2, int(frame_height * scale) & ~1)
             frame = cv2.resize(
                 frame,
-                (int(frame_width * scale), int(frame_height * scale)),
+                (target_width, target_height),
                 interpolation=cv2.INTER_AREA,
             )
         started = time.perf_counter()

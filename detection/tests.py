@@ -1150,6 +1150,57 @@ class VideoProcessingTests(TestCase):
         self.assertFalse(options.eyes_enabled)
         self.assertTrue(options.smiles_enabled)
         self.assertTrue(options.paused)
+        self.assertEqual(options.settings_version, 1)
+
+    def test_send_stats_ignores_closing_data_channel_error(self):
+        from aiortc.exceptions import InvalidStateError
+
+        class ClosingChannel:
+            readyState = "open"
+
+            def send(self, _message):
+                raise InvalidStateError("Data channel is not open")
+
+        track = SimpleNamespace(
+            session=SimpleNamespace(
+                options=SimpleNamespace(data_channel=ClosingChannel()),
+            ),
+            last_stats_sent=0.0,
+        )
+        stats = {
+            "face_count": 1,
+            "eye_count": 0,
+            "smile_count": 0,
+            "max_faces": 1,
+            "total_frames": 1,
+            "average_fps": 10.0,
+        }
+
+        async def send_stats():
+            ProcessedVideoTrack._send_stats(track, stats)
+
+        asyncio.run(send_stats())
+        self.assertEqual(track.last_stats_sent, 0.0)
+
+    def test_frame_processor_scales_large_frames_to_even_dimensions(self):
+        class EmptyDetector:
+            def analyze(self, frame, detect_eyes, detect_smiles):
+                return []
+
+        processor = VisionFrameProcessor(EmptyDetector())
+        frame = np.zeros((721, 1281, 3), dtype=np.uint8)
+
+        rendered, _ = processor.process(
+            frame,
+            faces_enabled=True,
+            eyes_enabled=False,
+            smiles_enabled=False,
+            privacy_enabled=False,
+        )
+
+        self.assertEqual(rendered.shape[0] % 2, 0)
+        self.assertEqual(rendered.shape[1] % 2, 0)
+        self.assertLessEqual(max(rendered.shape[:2]), 960)
 
     @override_settings(
         WEBRTC_MAX_SESSIONS=1,

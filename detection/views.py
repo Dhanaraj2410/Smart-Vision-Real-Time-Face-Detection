@@ -14,6 +14,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageOps
 from aiortc import RTCPeerConnection, RTCSessionDescription
+from aiortc.exceptions import InvalidAccessError, InvalidStateError
 from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.contrib import messages
@@ -76,7 +77,7 @@ MAX_SIGNALING_BYTES = 1024 * 1024
 SESSION_HISTORY_PAGE_SIZE = 25
 GALLERY_PAGE_SIZE = 12
 SESSION_SAMPLE_PAGE_SIZE = 50
-ICE_GATHERING_TIMEOUT = 20
+ICE_GATHERING_TIMEOUT = 5
 MAX_CONCURRENT_VIDEO_JOBS_PER_VISITOR = 2
 
 
@@ -1468,6 +1469,7 @@ async def webrtc_offer(request):
         peer,
         processor,
     )
+    session.options.model_name = processor.active_model
     activate_session(reservation, session)
 
     @peer.on("track")
@@ -1480,7 +1482,7 @@ async def webrtc_offer(request):
 
         @channel.on("message")
         def on_message(message):
-            if len(message) > 4096:
+            if not isinstance(message, (str, bytes)) or len(message) > 4096:
                 logger.warning(
                     "Oversized WebRTC control message for session %s",
                     session.session_uuid,
@@ -1495,7 +1497,15 @@ async def webrtc_offer(request):
                     session.session_uuid,
                 )
                 return
-            if not session.options.update(control, processor=session.processor):
+            try:
+                updated = session.options.update(control, processor=session.processor)
+            except (RuntimeError, ValueError, cv2.error):
+                logger.exception(
+                    "Could not apply WebRTC control message for session %s",
+                    session.session_uuid,
+                )
+                return
+            if not updated:
                 logger.warning(
                     "Unsupported WebRTC control message for session %s",
                     session.session_uuid,
@@ -1523,7 +1533,7 @@ async def webrtc_offer(request):
         answer = await peer.createAnswer()
         await peer.setLocalDescription(answer)
         await wait_for_ice_gathering(peer)
-    except (ValueError, RuntimeError, OSError):
+    except (InvalidAccessError, InvalidStateError, ValueError, RuntimeError, OSError):
         logger.exception(
             "WebRTC negotiation failed for session %s",
             session.session_uuid,

@@ -8,6 +8,7 @@ import uuid
 import cv2
 from aiortc import MediaStreamTrack, RTCPeerConnection
 from aiortc.contrib.media import MediaRelay
+from aiortc.exceptions import InvalidStateError
 from av import VideoFrame
 from asgiref.sync import sync_to_async
 from django.conf import settings
@@ -87,6 +88,7 @@ class StreamOptions:
         self.box_color = "sky"
         self.blur_mode = "pixelate"
         self.data_channel = None
+        self.settings_version = 0
 
     def update(self, payload, processor=None):
         if not isinstance(payload, dict) or payload.get("type") != "settings":
@@ -136,6 +138,7 @@ class StreamOptions:
                 show_confidence=self.show_confidence,
                 draw_privacy_boxes=self.draw_privacy_boxes,
             )
+        self.settings_version += 1
         return True
 
 
@@ -151,10 +154,12 @@ class ProcessedVideoTrack(MediaStreamTrack):
         self.frame_counter = 0
         self.last_rendered = None
         self.last_stats = session.metrics.snapshot()
+        self.last_settings_version = getattr(session.options, "settings_version", 0)
 
     async def recv(self):
         frame = await self.source_track.recv()
         source = frame.to_ndarray(format="bgr24")
+        current_version = getattr(self.session.options, "settings_version", 0)
 
         if self.session.options.paused:
             if self.session.options.privacy_enabled:
@@ -179,7 +184,12 @@ class ProcessedVideoTrack(MediaStreamTrack):
                 cv2.LINE_AA,
             )
             stats = self.session.metrics.snapshot()
-        elif self.frame_counter == 0 or self.last_rendered is None:
+            self.last_settings_version = current_version
+        elif (
+            self.frame_counter == 0
+            or self.last_rendered is None
+            or current_version != self.last_settings_version
+        ):
             rendered, current_stats = await asyncio.to_thread(
                 self.session.processor.process,
                 source,
@@ -192,6 +202,7 @@ class ProcessedVideoTrack(MediaStreamTrack):
             stats = self.session.metrics.snapshot()
             self.last_rendered = rendered
             self.last_stats = stats
+            self.last_settings_version = current_version
             now = asyncio.get_running_loop().time()
             if now - self.last_record_saved >= 5:
                 await self.session.save_record(stats)
@@ -219,25 +230,31 @@ class ProcessedVideoTrack(MediaStreamTrack):
             return
         processor = getattr(self.session, "processor", None)
         model_used = getattr(processor, "active_model", "yunet") if processor else "yunet"
-        channel.send(
-            json.dumps(
-                {
-                    "type": "stats",
-                    "face_count": stats["face_count"],
-                    "eye_count": stats["eye_count"],
-                    "smile_count": stats["smile_count"],
-                    "peak_faces": stats["max_faces"],
-                    "frames_processed": stats["total_frames"],
-                    "fps": round(stats["average_fps"], 1),
-                    "processing_time_ms": round(stats.get("processing_time_ms", 0.0), 1),
-                    "model_used": model_used,
-                }
+        try:
+            channel.send(
+                json.dumps(
+                    {
+                        "type": "stats",
+                        "face_count": stats["face_count"],
+                        "eye_count": stats["eye_count"],
+                        "smile_count": stats["smile_count"],
+                        "peak_faces": stats["max_faces"],
+                        "frames_processed": stats["total_frames"],
+                        "fps": round(stats["average_fps"], 1),
+                        "processing_time_ms": round(stats.get("processing_time_ms", 0.0), 1),
+                        "model_used": model_used,
+                    }
+                )
             )
-        )
-        self.last_stats_sent = now
+            self.last_stats_sent = now
+        except (InvalidStateError, RuntimeError, OSError):
+            logger.debug("Skipped live stats send because the data channel closed.")
 
     def stop(self):
-        self.source_track.stop()
+        try:
+            self.source_track.stop()
+        except Exception:
+            pass
         super().stop()
 
 
