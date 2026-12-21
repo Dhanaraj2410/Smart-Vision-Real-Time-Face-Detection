@@ -336,6 +336,12 @@ behavior, not face-detection recall. MySQL connectivity and real-browser
 permission flows must be checked against the developer's configured
 database/browser.
 
+Run a focused Django module with:
+
+```powershell
+python manage.py test detection.tests
+```
+
 ## Desktop keyboard controls
 
 | Key | Action |
