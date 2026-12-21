@@ -54,6 +54,14 @@ A computer-vision application with both a standalone Python/OpenCV desktop mode 
 See [CHANGELOG.md](CHANGELOG.md) for release notes, including the lowered
 0.45 confidence and 8 px minimum face size defaults.
 
+## Documentation
+
+- [Contributing](docs/CONTRIBUTING.md)
+- [Testing](docs/TESTING.md)
+- [Deployment](docs/DEPLOYMENT.md)
+- [Security and privacy](docs/SECURITY.md)
+- [Detection interfaces](docs/API.md)
+
 ## Architecture
 
 
