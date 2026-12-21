@@ -269,10 +269,15 @@
         }
       };
       currentPeer.ontrack = (event) => {
+        if (peer !== currentPeer) {
+          return;
+        }
         const remoteStream = event.streams[0] || new MediaStream([event.track]);
         video.srcObject = remoteStream;
-        video.play().catch(() => {
-          showMessage("Select play on the processed video to start playback.");
+        video.play().catch((error) => {
+          if (error?.name !== "AbortError" && peer === currentPeer) {
+            showMessage("Select play on the processed video to start playback.");
+          }
         });
         placeholder.hidden = true;
         stopButton.disabled = false;

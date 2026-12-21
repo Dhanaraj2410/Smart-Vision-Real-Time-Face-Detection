@@ -1381,6 +1381,18 @@ def delete_session(request, session_id):
 async def webrtc_offer(request):
     if request.method != "POST":
         return HttpResponseNotAllowed(["POST"])
+    if "wsgi.version" in request.META:
+        logger.warning("Rejected WebRTC offer on WSGI server; ASGI is required.")
+        return JsonResponse(
+            {
+                "error": (
+                    "Live WebRTC detection requires an ASGI server "
+                    "(uvicorn config.asgi:application). "
+                    "Stop manage.py runserver and start with Uvicorn."
+                )
+            },
+            status=503,
+        )
     if len(request.body) > MAX_SIGNALING_BYTES:
         return JsonResponse({"error": "Signaling request is too large."}, status=413)
 

@@ -1245,6 +1245,16 @@ class WebRTCRequestTests(TransactionTestCase):
 
         self.assertEqual(response.status_code, 400)
 
+    def test_offer_rejects_wsgi_requests_with_asgi_guidance(self):
+        response = self.client.post(
+            reverse("detection:webrtc_offer"),
+            data=json.dumps({"type": "offer", "sdp": "v=0"}),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 503)
+        self.assertIn("ASGI", response.json()["error"])
+
     @override_settings(WEBRTC_STUN_SERVER="", WEBRTC_TURN_SERVER="")
     def test_synthetic_video_completes_webrtc_offer_and_returns_processed_frames(self):
         async def run_exchange():
