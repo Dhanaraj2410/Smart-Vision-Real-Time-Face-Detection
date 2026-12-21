@@ -1,0 +1,37 @@
+# Deployment
+
+## Container deployment
+
+The included Compose stack starts MySQL, Redis, Django/Uvicorn, and a Celery
+worker. Generate a local environment file before starting it:
+
+```powershell
+Copy-Item .env.example .env
+docker compose up --build
+```
+
+Set strong values for `SECRET_KEY`, `DB_PASSWORD`, and
+`MYSQL_ROOT_PASSWORD`. Use persistent volumes for MySQL and private media.
+
+## Production settings
+
+Set `DEBUG=False` and configure `ALLOWED_HOSTS`,
+`CSRF_TRUSTED_ORIGINS`, and all `DB_*` values. The application requires HTTPS
+for browser camera access and secure visitor cookies.
+
+Run Django validation and migrations before serving traffic:
+
+```bash
+python manage.py check --deploy
+python manage.py migrate --noinput
+python manage.py collectstatic --noinput
+```
+
+## Reverse proxy and WebRTC
+
+Terminate TLS at the reverse proxy and forward to Uvicorn. Configure firewall,
+UDP, TURN, and proxy timeouts for long-lived WebRTC connections. Keep one
+Uvicorn worker per process; live peer state is process-local.
+
+Mount `MEDIA_ROOT` on private persistent storage. Media is served through
+Django authorization views rather than public static storage.
