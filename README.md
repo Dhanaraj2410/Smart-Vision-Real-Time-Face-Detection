@@ -207,6 +207,18 @@ The browser application uses Uvicorn/ASGI for its long-lived WebRTC peer
 connections. `python manage.py runserver` is not the recommended server for
 live video.
 
+### Docker quick start
+
+For a containerized local stack with MySQL, Redis, Celery, and Uvicorn:
+
+```powershell
+Copy-Item .env.example .env
+docker compose up --build
+```
+
+Edit `.env` before starting the stack and replace every placeholder secret.
+The web application is then available at `http://127.0.0.1:8000/`.
+
 1. Install MySQL 8+ and create an application database and a dedicated user:
 
    ```sql
