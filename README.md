@@ -235,6 +235,10 @@ docker compose up --build
 Edit `.env` before starting the stack and replace every placeholder secret.
 The web application is then available at `http://127.0.0.1:8000/`.
 
+The Compose startup process applies database migrations and starts the
+Uvicorn application and Celery worker according to the repository's Compose
+configuration.
+
 1. Install MySQL 8+ and create an application database and a dedicated user:
 
    ```sql
