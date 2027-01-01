@@ -34,5 +34,8 @@ python manage.py makemigrations --check --dry-run
 node --check static/js/live_detection.js
 ```
 
+Run migration checks after model changes and JavaScript syntax checks after
+editing browser-side scripts.
+
 WebRTC and uploaded-video tests use synthetic frames. They validate application
 behavior and do not establish face-detection accuracy against a real dataset.
