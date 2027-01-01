@@ -503,6 +503,8 @@ not be used with a cutoff shorter than the maximum expected live session.
 - Confirm the database service is running and `DB_*` values are configured correctly.
 - Check the application logs for connection details; the browser should show a friendly service error, not a database traceback.
 - Use `/healthz/` for process liveness and `/readyz/` for database and media-write readiness.
+- Route traffic away from a node when its readiness probe fails; liveness only
+  indicates that the process is running.
 
 **Uploads are rejected**
 - Screenshots must be valid JPEG, PNG or WebP images and are limited to 15 MB.
