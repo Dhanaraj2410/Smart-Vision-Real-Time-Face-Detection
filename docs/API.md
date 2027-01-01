@@ -20,6 +20,10 @@ processed-image download and save operations.
 Video jobs are created under `/detect/api/videos/jobs/`. The API exposes job
 status, original/processed media, and a processed download.
 
+Job identifiers should be treated as opaque values. Retain only the identifiers
+returned for your visitor session and avoid relying on undocumented URL
+patterns.
+
 ## Live WebRTC
 
 Browser live detection uses WebRTC SDP offer and ICE candidate endpoints under
