@@ -5,6 +5,10 @@
 - `GET /healthz/` returns liveness status.
 - `GET /readyz/` verifies database and media-write readiness.
 
+Health checks are unauthenticated operational endpoints. Protect operational
+details in the deployment configuration if the probe responses include
+sensitive diagnostics.
+
 ## Image detection
 
 Image upload and detection endpoints are rooted under `/detect/api/images/`.
