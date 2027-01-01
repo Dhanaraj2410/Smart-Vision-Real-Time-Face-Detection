@@ -22,6 +22,10 @@ Set `DEBUG=False` and configure `ALLOWED_HOSTS`,
 `CSRF_TRUSTED_ORIGINS`, and all `DB_*` values. The application requires HTTPS
 for browser camera access and secure visitor cookies.
 
+Terminate HTTPS with valid certificates and redirect HTTP requests to HTTPS.
+Forward the original scheme to Django so secure-cookie and CSRF behavior is
+computed correctly.
+
 Run Django validation and migrations before serving traffic:
 
 ```bash
