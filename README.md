@@ -2,6 +2,15 @@
 
 A computer-vision application with both a standalone Python/OpenCV desktop mode and a browser-based Django web application. The web app uses browser camera permission and WebRTC to send video to a server-side OpenCV pipeline; it does not open a server webcam.
 
+## Contents
+
+- [Features](#features)
+- [Architecture](#architecture)
+- [Desktop mode setup](#desktop-mode-setup-windows-powershell)
+- [Web application setup](#web-application-setup-windows-powershell)
+- [Testing](#testing)
+- [Deployment](#deployment)
+
 > **Important:** Haar Cascade smile detection is a visual pattern detector, not a reliable emotion or mental-state detector. Results can be inaccurate and depend on lighting, camera angle and image quality. Face IDs are temporary tracking labels, not identity recognition.
 
 ## Features 
