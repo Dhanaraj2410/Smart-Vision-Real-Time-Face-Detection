@@ -34,6 +34,9 @@ python manage.py migrate --noinput
 python manage.py collectstatic --noinput
 ```
 
+Back up the database before applying migrations, and verify migrations in a
+staging environment with production-like data when possible.
+
 ## Reverse proxy and WebRTC
 
 Terminate TLS at the reverse proxy and forward to Uvicorn. Configure firewall,
