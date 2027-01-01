@@ -509,6 +509,8 @@ not be used with a cutoff shorter than the maximum expected live session.
 **Uploads are rejected**
 - Screenshots must be valid JPEG, PNG or WebP images and are limited to 15 MB.
 - Recordings must be valid WebM or MP4 files and cannot exceed `MAX_UPLOAD_SIZE`.
+- Verify both Django upload limits and reverse-proxy body limits when a large
+  upload reaches the proxy but is rejected by the application.
 
 ## Limitations and responsible use
 
