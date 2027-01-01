@@ -223,6 +223,14 @@ The browser application uses Uvicorn/ASGI for its long-lived WebRTC peer
 connections. `python manage.py runserver` is not the recommended server for
 live video.
 
+For local development, create and activate a virtual environment before
+installing dependencies:
+
+```powershell
+py -m venv .venv
+.\.venv\Scripts\Activate.ps1
+```
+
 ### Docker quick start
 
 For a containerized local stack with MySQL, Redis, Celery, and Uvicorn:
