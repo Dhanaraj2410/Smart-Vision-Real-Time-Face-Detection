@@ -220,8 +220,9 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 ## Web application setup (Windows PowerShell)
 
 The browser application uses Uvicorn/ASGI for its long-lived WebRTC peer
-connections. `python manage.py runserver` is not the recommended server for
-live video.
+connections. `python manage.py runserver` is a compatibility wrapper that now
+starts the ASGI application through Uvicorn, so it supports live WebRTC too.
+For explicit control of Uvicorn options, use the direct Uvicorn command.
 
 For local development, create and activate a virtual environment before
 installing dependencies:

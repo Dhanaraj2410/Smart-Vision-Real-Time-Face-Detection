@@ -44,11 +44,11 @@ INSTALLED_APPS = [
     "django.contrib.contenttypes",
     "django.contrib.sessions",
     "django.contrib.messages",
+    "detection.apps.DetectionConfig",
     "django.contrib.staticfiles",
     "axes",
     "accounts.apps.AccountsConfig",
     "dashboard.apps.DashboardConfig",
-    "detection.apps.DetectionConfig",
 ]
 
 MIDDLEWARE = [

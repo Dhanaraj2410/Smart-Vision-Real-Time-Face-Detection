@@ -46,5 +46,8 @@ Uvicorn worker per process; live peer state is process-local.
 Configure proxy read and send timeouts above the expected duration of live
 sessions, and ensure WebSocket and HTTP upgrade traffic is forwarded.
 
+Development startup through `python manage.py runserver` uses the same ASGI
+application as explicit Uvicorn startup, and therefore supports WebRTC.
+
 Mount `MEDIA_ROOT` on private persistent storage. Media is served through
 Django authorization views rather than public static storage.
