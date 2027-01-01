@@ -166,10 +166,14 @@ smart_vision_project/
 ## Requirements
 
 - Python 3.10 or newer
-- Webcam
+- A camera for live desktop or browser detection
 - Windows, macOS or Linux
-- OpenCV (provided by `requirements.txt`)
-- MySQL 8+ for production; development/test SQLite fallback is available
+- OpenCV and Django dependencies from `requirements.txt`
+- MySQL 8+ for production
+- SQLite for local development and tests only
+
+The desktop application uses a local camera. The web application requires
+camera permission in the browser and uses the server's detector pipeline.
 
 ## Desktop mode setup (Windows PowerShell)
 
