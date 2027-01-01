@@ -494,6 +494,8 @@ not be used with a cutoff shorter than the maximum expected live session.
 - Check browser/server network access and firewall UDP rules.
 - Configure a TURN service with `WEBRTC_TURN_SERVER` and its shared `WEBRTC_TURN_SECRET`; STUN alone does not work on every NAT.
 - Use an ASGI server (`uvicorn config.asgi:application`), not a WSGI-only deployment.
+- Confirm the camera is available to the browser and is not exclusively owned
+  by another application.
 
 **MySQL authentication fails**
 - Confirm the service is running, the dedicated application user/password match `.env`, the database exists, and the user has privileges on that database.
