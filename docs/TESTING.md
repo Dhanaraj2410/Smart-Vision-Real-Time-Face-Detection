@@ -15,6 +15,9 @@ For a faster targeted run, pass one Django test label:
 python manage.py test detection.tests
 ```
 
+Use a narrower test label while iterating, then run the full suite before
+merging or deploying.
+
 ## Desktop tests
 
 Run the standalone analytics, engine, and tracker tests:
