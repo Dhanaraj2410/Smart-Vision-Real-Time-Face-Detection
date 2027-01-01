@@ -195,6 +195,9 @@ pip install -r requirements.txt
 python main.py
 ```
 
+Run all commands from the repository root, which contains `main.py`,
+`manage.py`, and `requirements.txt`.
+
 If the webcam is not camera `0`, select another device index:
 
 ```powershell
