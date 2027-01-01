@@ -299,6 +299,9 @@ Production refuses to start without `SECRET_KEY` and `DB_NAME`. MySQL is the
 production database; SQLite is only a convenient local/test fallback when
 `DB_NAME` is empty.
 
+Never commit `.env` or real database credentials. Keep a local copy based on
+`.env.example`, and replace all example passwords and keys before startup.
+
 Important values in `.env.example`:
 
 | Variable | Purpose |
