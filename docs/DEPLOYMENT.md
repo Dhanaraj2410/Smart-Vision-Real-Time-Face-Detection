@@ -13,6 +13,9 @@ docker compose up --build
 Set strong values for `SECRET_KEY`, `DB_PASSWORD`, and
 `MYSQL_ROOT_PASSWORD`. Use persistent volumes for MySQL and private media.
 
+Back up MySQL and private media separately, and test restore procedures before
+production use.
+
 ## Production settings
 
 Set `DEBUG=False` and configure `ALLOWED_HOSTS`,
