@@ -43,5 +43,8 @@ Terminate TLS at the reverse proxy and forward to Uvicorn. Configure firewall,
 UDP, TURN, and proxy timeouts for long-lived WebRTC connections. Keep one
 Uvicorn worker per process; live peer state is process-local.
 
+Configure proxy read and send timeouts above the expected duration of live
+sessions, and ensure WebSocket and HTTP upgrade traffic is forwarded.
+
 Mount `MEDIA_ROOT` on private persistent storage. Media is served through
 Django authorization views rather than public static storage.
